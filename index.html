@@ -117,7 +117,7 @@ let T,day,clock,ants,flyers,wings,simStarted,paused=false,userMul=1,digP,f0rp,se
 function reset(){
   T=0;day=0;clock=0;ants=[];flyers=[];wings=null;simStarted=false;digP=0;f0rp=0;sealed=false;heapH=0;capI=0;dayCapI=0;nextRevoada=1100;revoadas=0;
   for(let i=0;i<55;i++)flyers.push({x:lerp(-700,700,Math.random()),y:lerp(-2250,-1450,Math.random()),vx:lerp(-40,40,Math.random()),vy:lerp(-20,20,Math.random()),male:Math.random()<.6,ph:Math.random()*6,intro:true});
-  capEl.classList.remove('show');mode='intro';menuEl.classList.remove('open');clearTimeout(liveTimer);setCtrl();
+  capEl.classList.remove('show');mode='intro';pred=null;nextPredDay=260;predClock=25;seen={};menuEl.classList.remove('open');clearTimeout(liveTimer);setCtrl();
 }
 
 const tunnelP=i=>{const c=chambers[i];if(i===0)return simStarted?1:digP;return clamp((day-c.born)/15,0,1)};
@@ -200,6 +200,58 @@ function stepAnt(a,dt){
   else{s.f();a.plan.shift()}
 }
 
+
+// ---------- predadores ----------
+let pred=null,nextPredDay=260,predClock=25,seen={},viewXL=-400,viewXR=400;
+const PRED_CAPS={tatu:['Visita de um tatu','Um tatu fuça a terra perto do sauveiro atrás de insetos para comer. As operárias se recolhem e os soldados guardam a entrada.'],
+ tamandua:['Tamanduá-bandeira!','Ele enfia o focinho no formigueiro e pega formigas com a língua comprida e grudenta. Mas fica pouco tempo: os soldados da saúva mordem forte, e ele vai embora antes de acabar com a colônia.'],
+ correicao:['Ataque da formiga-de-correição','Uma tropa de formigas-de-correição, caçadoras que andam em bando, invade o ninho atrás das crias. Os soldados da saúva fecham a passagem e lutam na entrada.']};
+function eligible(){const o=[];if(day>=250)o.push('tatu');if(day>=400)o.push('tamandua');if(day>=600)o.push('correicao');return o}
+function startPred(){const el=eligible();if(!el.length)return false;const fresh=el.filter(t=>!seen[t]),type=fresh.length?fresh[0]:pick(el);seen[type]=1;
+  const dir=Math.random()<.5?1:-1,edge=Math.max(Math.abs(viewXL),Math.abs(viewXR))+140;
+  pred={type,dir,x:-dir*edge,phase:'in',t:0,edge,def:[],army:[],dirt:[],eatT:0};
+  if(type==='correicao')for(let i=0;i<26;i++)pred.army.push({o:i*9+Math.random()*4,leg:Math.random()*6,brood:Math.random()<.45});
+  showCap(PRED_CAPS[type][0],PRED_CAPS[type][1]);return true}
+function mkDef(n,reach){for(let i=0;i<n;i++)pred.def.push({x:0,y:surfY(0),tx:-pred.dir*lerp(4,reach,Math.random()),leg:Math.random()*6,d:Math.random()*1.5})}
+function updPred(dt){const p=pred;p.t+=dt;const g=moundGeom(),mw=g?g.W:30;
+  const walk=(target,sp)=>{const d=target-p.x;p.x+=Math.sign(d)*Math.min(Math.abs(d),sp*dt);return Math.abs(target-p.x)<.5};
+  const stop={tamandua:-p.dir*62,tatu:-p.dir*(mw+38),correicao:0}[p.type];
+  if(p.phase==='in'){if(walk(stop,p.type==='tatu'?38:45)){p.phase='act';p.t=0;mkDef(p.type==='tatu'?6:p.type==='tamandua'?10:16,p.type==='tatu'?25:45)}}
+  else if(p.phase==='act'){
+    if(p.type==='tamandua'){p.eatT+=dt;if(p.eatT>1.3){p.eatT=0;const i=ants.findIndex(a=>a.loc===-1&&Math.abs(a.x)<mw+70&&!a.soldier);if(i>=0)ants.splice(i,1)}}
+    if(p.type==='tatu'&&Math.random()<dt*14){const nx=p.x+p.dir*32;p.dirt.push({x:nx,y:surfY(nx)-2,vx:-p.dir*lerp(20,70,Math.random()),vy:-lerp(40,90,Math.random()),t:0})}
+    if(p.t>({tamandua:8,tatu:6,correicao:9})[p.type]){p.phase='out';p.t=0}}
+  else{if(walk(-p.dir*p.edge,p.type==='tatu'?45:p.type==='tamandua'?55:50)){pred=null;nextPredDay=day+lerp(120,260,Math.random());return}}
+  for(const d of p.dirt){d.t+=dt;d.x+=d.vx*dt;d.y+=d.vy*dt;d.vy+=200*dt}p.dirt=p.dirt.filter(d=>d.t<1.2);
+  for(const d of p.def){if(d.d>0){d.d-=dt;continue}const tx=p.phase==='out'?0:d.tx+Math.sin(clock*7+d.leg)*4,dx=tx-d.x,st=Math.min(Math.abs(dx),45*dt);d.x+=Math.sign(dx)*st;d.y=surfY(d.x)-3;d.leg+=st*.9+dt*6;d.f=dx>=0?0:Math.PI}
+  if(p.phase==='out')p.def=p.def.filter(d=>Math.abs(d.x)>1);
+}
+function armyPos(a){const p=pred;let x;
+  if(p.phase==='in')x=p.x-p.dir*a.o;else if(p.phase==='act')x=-p.dir*a.o*.22+Math.sin(clock*9+a.o)*5;else x=p.x+p.dir*a.o;
+  const head=p.phase==='out'?-p.dir:p.dir;return{x,y:surfY(x)-2.5,ang:head>0?0:Math.PI}}
+function drawTamandua(p){const f=p.phase==='out'?-p.dir:p.dir,act=p.phase==='act',x=p.x,y=surfY(x),st=act?0:Math.sin(clock*6);
+  ctx.save();ctx.translate(x,y);ctx.scale(f,1);
+  ctx.fillStyle='#3f362f';[[-24,1],[-14,-1],[18,1],[28,-1]].forEach(([lx,s])=>ctx.fillRect(lx+st*s*3,-17,6,17));
+  ctx.fillStyle='#5e544b';ell(-54,-32,30,15,-.35);ctx.strokeStyle='#463d35';ctx.lineWidth=1.5;for(let i=0;i<6;i++){ctx.beginPath();ctx.moveTo(-40-i*7,-42+i*2);ctx.lineTo(-47-i*7,-25+i*2);ctx.stroke()}
+  ctx.fillStyle='#7c6f62';ell(0,-31,38,18);
+  ctx.lineCap='round';ctx.strokeStyle='#f2ede2';ctx.lineWidth=8;ctx.beginPath();ctx.moveTo(28,-42);ctx.lineTo(-12,-20);ctx.stroke();ctx.strokeStyle='#1e1915';ctx.lineWidth=4;ctx.stroke();
+  ctx.fillStyle='#8a7d70';ctx.beginPath();ctx.moveTo(24,-44);ctx.quadraticCurveTo(48,-32,62,act?-6:-16);ctx.lineTo(60,act?-3:-13);ctx.quadraticCurveTo(44,-21,24,-22);ctx.closePath();ctx.fill();
+  ell(30,-44,3,4);ctx.fillStyle='#111';ell(37,-34,1.8,1.8);ctx.restore();
+  if(act){const tx=x+f*61,ty=y-4,ex=0,ey=-moundH(0)+3+Math.abs(Math.sin(clock*8))*10;ctx.strokeStyle='#e07a8f';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(tx,ty);ctx.quadraticCurveTo((tx+ex)/2,ey-8,ex+Math.sin(clock*20)*3,ey);ctx.stroke()}}
+function drawTatu(p){const f=p.phase==='out'?-p.dir:p.dir,act=p.phase==='act',x=p.x,y=surfY(x),st=act?Math.sin(clock*25)*.6:Math.sin(clock*10);
+  if(act){ctx.fillStyle='#3a1f10';ell(x+f*34,y+2,6+Math.min(p.t,6)*1.5,3+Math.min(p.t,6)*.6)}
+  ctx.save();ctx.translate(x,y);ctx.scale(f,1);
+  ctx.fillStyle='#5f5446';ctx.fillRect(-12+st*2,-7,4,7);ctx.fillRect(8-st*2,-7,4,7);
+  ctx.strokeStyle='#8a7a63';ctx.lineWidth=3;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(-21,-6);ctx.lineTo(-34,-2);ctx.stroke();
+  ctx.fillStyle='#b09a7a';ctx.beginPath();ctx.ellipse(0,-7,22,15,0,Math.PI,0);ctx.closePath();ctx.fill();
+  ctx.strokeStyle='#8a7a63';ctx.lineWidth=1.2;for(let i=-2;i<=2;i++){ctx.beginPath();ctx.moveTo(i*6,-21);ctx.lineTo(i*6.6,-7);ctx.stroke()}
+  ctx.fillStyle='#c4ae8c';ctx.beginPath();ctx.moveTo(17,-15);ctx.lineTo(33,act?-2:-8);ctx.lineTo(17,-5);ctx.closePath();ctx.fill();ell(20,-17,2,4);ctx.fillStyle='#111';ell(23,-11,1.3,1.3);ctx.restore();
+  ctx.fillStyle='#8a4a26';for(const d of p.dirt)ell(d.x,d.y,1.8,1.6)}
+function drawPred(){const p=pred;if(!p)return;const big=day>450;
+  for(const d of p.def){if(d.d>0)continue;drawAnt(d.x,d.y,d.f||0,big?14:10,'#6e2a12',d.leg,{big:true})}
+  if(p.type==='tamandua')drawTamandua(p);else if(p.type==='tatu')drawTatu(p);
+  else for(const a of p.army){const q=armyPos(a);a.leg+=.3;drawAnt(q.x,q.y,q.ang,7,'#2b201c',a.leg);if(p.phase==='out'&&a.brood){ctx.fillStyle='#fffdf3';ell(q.x+Math.cos(q.ang)*4,q.y-1,2,1.5)}}}
+
 // ---------- legendas ----------
 const INTRO_CAPS=[
  [.3,'Cerrado de Montes Claros (MG)','Começo da estação das chuvas. Depois de uma boa chuva, as saúvas fazem a revoada.'],
@@ -249,10 +301,11 @@ function update(dt,adt){
     digP=clamp((T-34)/10,0,1);heapH=digP*6;f0rp=clamp((T-44)/3,0,1);sealed=T>=47.3;
     if(T>=26&&!wings){const q=queenIntro();wings=[{x:q.x-6,y:q.y-6,vx:-8,vy:-12,a:0,va:-1.2},{x:q.x+2,y:q.y-7,vx:10,vy:-15,a:0,va:1.5}]}
   }else{
-    while(dayCapI<DAY_CAPS.length&&day>=DAY_CAPS[dayCapI][0]){if(dayCapI===DAY_CAPS.length-1||day<DAY_CAPS[dayCapI+1][0])showCap(DAY_CAPS[dayCapI][1],DAY_CAPS[dayCapI][2]);dayCapI++}
+    while(!pred&&dayCapI<DAY_CAPS.length&&day>=DAY_CAPS[dayCapI][0]){if(dayCapI===DAY_CAPS.length-1||day<DAY_CAPS[dayCapI+1][0])showCap(DAY_CAPS[dayCapI][1],DAY_CAPS[dayCapI][2]);dayCapI++}
     sealed=day<85;
     const V=visible(pop(day));let guard=0;while(ants.length<V&&guard++<20)spawnAnt();
     for(const a of ants)stepAnt(a,adt);
+    if(mode==='story'||mode==='live'){if(pred)updPred(adt);else if(mode==='story'){if(day>=nextPredDay&&!startPred())nextPredDay=day+30}else{predClock-=adt;if(predClock<=0){predClock=lerp(110,200,Math.random());startPred()}}}
     if(day>=nextRevoada){revoadas++;nextRevoada+=365;const e=entrance();for(let i=0;i<45;i++)flyers.push({x:e.x+lerp(-6,6,Math.random()),y:e.y-2,vx:lerp(-50,50,Math.random()),vy:lerp(-70,-25,Math.random()),male:Math.random()<.6,ph:Math.random()*6,delay:Math.random()*4});
       if(revoadas>1)showCap('Mais uma revoada','Ano '+(Math.floor(day/365)+1)+': mais içás e bitus saem para fundar novas colônias.')}
   }
@@ -300,7 +353,7 @@ function draw(){
   const q=!simStarted?queenIntro():null;
   let camY;if(T<14)camY=-2300;else if(T<24)camY=clamp(q.y-VH*.5,-2300,-VH*.72);else if(T<30)camY=-VH*.72;else if(T<34)camY=lerp(-VH*.72,-VH*.26,ease((T-30)/4));else camY=-VH*.26;
   ctx.setTransform(DPR*S,0,0,DPR*S,DPR*(OX+VW/2*S),DPR*(OY-camY*S));
-  const xL=-OX/S-VW/2,xR=(CW-OX)/S-VW/2,yT=camY-OY/S,yB=camY+(CH-OY)/S;
+  const xL=-OX/S-VW/2,xR=(CW-OX)/S-VW/2;viewXL=xL;viewXR=xR;const yT=camY-OY/S,yB=camY+(CH-OY)/S;
   const wet=simStarted?rainy(day):true,green=wet?'#4f8a2e':'#8c8a3c',grassC=wet?'#6fa83a':'#c9a94a';
   // céu
   if(yT<0){const g=ctx.createLinearGradient(0,-2500,0,0);g.addColorStop(0,'#4f8fcf');g.addColorStop(1,wet?'#cfe8f3':'#e6dcc0');ctx.fillStyle=g;ctx.fillRect(xL,yT,xR-xL,-yT+1);
@@ -336,6 +389,7 @@ function draw(){
   if(wings){for(const w of wings){ctx.save();ctx.translate(w.x,w.y);ctx.rotate(w.a);ctx.fillStyle='rgba(230,238,255,.75)';ctx.strokeStyle='rgba(90,100,130,.6)';ctx.lineWidth=.8;ctx.beginPath();ctx.ellipse(0,0,13,3.5,0,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.restore()}}
   // formigas
   for(const a of ants){drawAnt(a.x,a.y,a.ang,a.size,a.soldier?'#6e2a12':'#a4471f',a.leg,{big:a.soldier});drawCarry(a)}
+  drawPred();
   // rainha
   if(!simStarted){const dx=q.x-qPrev.x,dy=q.y-qPrev.y;if(Math.hypot(dx,dy)>.05)qAng=angTo(qAng,q.ang!==undefined?q.ang:(q.fly?Math.atan2(dy,dx)*.4+(dx<0?Math.PI:0):(dx<0?Math.PI:0)),.15);if(q.ang!==undefined)qAng=q.ang;qPrev=q;
     drawAnt(q.x,q.y,qAng,26,'#8a3b1b',clock*8*(q.fly?0:1)+(q.x*.5),{wings:T<26,flap:q.fly?Math.abs(Math.sin(clock*25)):0,still:q.fly});
@@ -350,7 +404,7 @@ function draw(){
 // ---------- laço ----------
 let last=performance.now();
 function frame(now){const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;
-  if(!paused||mode==='live'){const m=userMul,am=Math.min(m,4)*dt;if(mode==='intro'){T+=am;if(T>=48){simStarted=true;openMenu()}}else if(mode==='story')day+=dt*m*dps(day);else if(mode==='live')day=liveDay();update(dt,mode==='story'||mode==='intro'?am:dt)}
+  if(!paused||mode==='live'){const m=userMul,am=Math.min(m,4)*dt;if(mode==='intro'){T+=am;if(T>=48){simStarted=true;openMenu()}}else if(mode==='story')day+=dt*m*dps(day)*(pred?0.15:1);else if(mode==='live')day=liveDay();update(dt,mode==='story'||mode==='intro'?am:dt)}
   draw();requestAnimationFrame(frame)}
 document.querySelectorAll('#ctrl button[data-m]').forEach(b=>b.addEventListener('click',()=>{userMul=+b.dataset.m;document.querySelectorAll('#ctrl button[data-m]').forEach(x=>x.classList.toggle('on',x===b));if(paused){paused=false;bP.textContent='⏸ Pausar'}}));
 const bP=document.getElementById('bPause');bP.addEventListener('click',()=>{paused=!paused;bP.textContent=paused?'▶ Continuar':'⏸ Pausar'});
@@ -358,7 +412,7 @@ const menuEl=document.getElementById('menu');
 function fmtAge(d){d=Math.floor(d);if(d<1)return'menos de um dia';if(d<365)return d+(d===1?' dia':' dias');const y=Math.floor(d/365),r=d%365;return y+(y===1?' ano':' anos')+(r?' e '+r+(r===1?' dia':' dias'):'')}
 function setCtrl(){const show=(id,on)=>{document.getElementById(id).style.display=on?'':'none'};show('bSkip',mode==='intro');show('bMenu',mode!=='intro');document.querySelectorAll('#ctrl .sp').forEach(b=>b.style.display=mode==='story'?'':'none')}
 function openMenu(){if(mode==='intro'||mode==='menu')mode='menu';document.getElementById('mText').textContent='Esta colônia de verdade foi fundada em 18 de dezembro de 2026 e cresce sozinha, mesmo com a página fechada: cada hora aqui fora é um dia para ela. Hoje ela tem '+fmtAge(liveDay())+'.';menuEl.classList.add('open');setCtrl()}
-function newSim(d){day=d;ants=[];flyers=[];wings=null;simStarted=true;T=48;sealed=d<85;heapH=6;dayCapI=0;nextRevoada=1100;while(nextRevoada<=d)nextRevoada+=365;clearTimeout(liveTimer)}
+function newSim(d){pred=null;nextPredDay=Math.max(260,d+20);predClock=25;day=d;ants=[];flyers=[];wings=null;simStarted=true;T=48;sealed=d<85;heapH=6;dayCapI=0;nextRevoada=1100;while(nextRevoada<=d)nextRevoada+=365;clearTimeout(liveTimer)}
 document.getElementById('mLive').addEventListener('click',()=>{menuEl.classList.remove('open');const d=liveDay();newSim(d);mode='live';paused=false;setCtrl();
   let idx=-1;DAY_CAPS.forEach((c,i)=>{if(c[0]<=d)idx=i});dayCapI=idx+1;
   showCap('Colônia ao vivo','Ela tem '+fmtAge(d)+'. Cada hora aqui fora é um dia para ela, então volte mais tarde para ver como cresceu.');
@@ -370,7 +424,7 @@ document.getElementById('bSkip').addEventListener('click',()=>{if(mode==='intro'
 menuEl.addEventListener('click',e=>{if(e.target===menuEl&&mode!=='menu')menuEl.classList.remove('open')});
 window.addEventListener('resize',resize);
 resize();reset();requestAnimationFrame(frame);
-window.__sim={click:id=>document.getElementById(id).__click&&document.getElementById(id).__click(),get mode(){return mode},get day(){return day},get T(){return T},get ants(){return ants},chambers,setMul:m=>userMul=m};
+window.__sim={get pred(){return pred},click:id=>document.getElementById(id).__click&&document.getElementById(id).__click(),get mode(){return mode},get day(){return day},get T(){return T},get ants(){return ants},chambers,setMul:m=>userMul=m};
 })();
 </script>
 </body>

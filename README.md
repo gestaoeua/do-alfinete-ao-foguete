@@ -13,4 +13,6 @@ O que acontece na tela:
 
 É só abrir o `index.html` no navegador. Desenho simples, números aproximados.
 
-Próximas ideias (ainda não feitas): comida, predadores, pessoas, e clicar numa formiga para ver as partes do corpo.
+Predadores: quando a colônia cresce, aparecem visitas de um tatu (a partir do dia 250 da colônia), do tamanduá-bandeira (dia 400) e da formiga-de-correição (dia 600). Os soldados saem para defender o ninho.
+
+Próximas ideias (ainda não feitas): fontes de comida, pessoas, e clicar numa formiga para ver as partes do corpo.
