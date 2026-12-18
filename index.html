@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Do alfinete ao foguete · Colônia de saúvas</title>
-<meta name="claude:search" content="Simulação animada de uma colônia de formigas saúva (cortadeira) no cerrado, que roda sozinha. Mostra a revoada, a rainha cavando o primeiro ninho e a colônia crescendo em corte no subsolo, com câmaras de fungo, folhas e legendas em português. Desenho simples em canvas, com controles de velocidade.">
+<meta name="claude:search" content="Simulação animada de uma colônia de formigas saúva (cortadeira) no cerrado, que roda sozinha. Mostra a revoada, a rainha cavando o primeiro ninho e a colônia crescendo em corte no subsolo, com câmaras de fungo, folhas e legendas em português. Depois da introdução, dá para ver a colônia ao vivo, que cresce com o tempo real, ou recomeçar a história. Desenho simples em canvas.">
 <style>
 html,body{margin:0;height:100%;background:#1b1209;overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#fff}
 canvas{display:block;width:100vw;height:100vh}
@@ -17,6 +17,15 @@ canvas{display:block;width:100vw;height:100vh}
 #cap.show{animation:fade .8s forwards}
 @keyframes fade{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}
 #capT{display:block;color:#f3c26b;font-size:13px;font-weight:600;margin-bottom:3px;letter-spacing:.03em;text-transform:uppercase}
+#menu{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(20,12,6,.45);padding:16px}
+#menu.open{display:flex}
+#menuBox{background:#2b1a0d;border:1px solid rgba(255,255,255,.15);border-radius:18px;padding:22px;max-width:440px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,.5)}
+#menuBox h1{margin:0 0 6px;font-size:24px;color:#f3c26b}
+#menuBox p{margin:0 0 16px;font-size:16px;line-height:1.45;opacity:.92}
+#menuBox button{display:block;width:100%;min-height:48px;margin:8px 0;border-radius:12px;border:0;font-size:17px;font-weight:600;cursor:pointer}
+#mLive{background:#e9a23b;color:#2a1a08}
+#mReplay{background:#fff;color:#2a1a08}
+#mStory{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.35)!important}
 #note{position:fixed;right:12px;bottom:4px;font-size:10px;opacity:.5}
 </style>
 </head>
@@ -25,14 +34,22 @@ canvas{display:block;width:100vw;height:100vh}
 <div id="hud">
   <div style="display:flex;gap:8px;flex-wrap:wrap"><span class="pill" id="hudL">Revoada</span><span class="pill" id="hudR"></span></div>
   <div id="ctrl">
-    <button id="bPause">⏸ Pausar</button>
-    <button data-m="1" class="on">1×</button>
-    <button data-m="4">4×</button>
-    <button data-m="12">12×</button>
-    <button id="bReset">↺ Recomeçar</button>
+    <button id="bSkip">Pular introdução ⏭</button>
+    <button id="bPause" class="sp">⏸ Pausar</button>
+    <button data-m="1" class="on sp">1×</button>
+    <button data-m="4" class="sp">4×</button>
+    <button data-m="12" class="sp">12×</button>
+    <button id="bMenu">☰ Menu</button>
   </div>
 </div>
 <div id="cap"><span id="capT"></span><span id="capX"></span></div>
+<div id="menu"><div id="menuBox">
+  <h1>A colônia está fundada</h1>
+  <p id="mText"></p>
+  <button id="mLive">Ver a colônia agora</button>
+  <button id="mReplay">↺ Iniciar novamente</button>
+  <button id="mStory">Ver os 3 primeiros anos acelerados</button>
+</div></div>
 <div id="note">Desenho simples · números aproximados · saúva (Atta) do cerrado</div>
 <script>
 (()=>{
@@ -93,11 +110,14 @@ const chambers=genChambers();
 const LIXO=chambers.findIndex(c=>c.type==='lixo');
 
 // ---------- estado ----------
+const FOUNDED=Date.UTC(2026,11,18,18,0,0),HOUR=3600000;
+const liveDay=()=>Math.max(0,(Date.now()-FOUNDED)/HOUR);
+let mode='intro',liveTimer=null;
 let T,day,clock,ants,flyers,wings,simStarted,paused=false,userMul=1,digP,f0rp,sealed,heapH,capI,dayCapI,nextRevoada,revoadas;
 function reset(){
   T=0;day=0;clock=0;ants=[];flyers=[];wings=null;simStarted=false;digP=0;f0rp=0;sealed=false;heapH=0;capI=0;dayCapI=0;nextRevoada=1100;revoadas=0;
   for(let i=0;i<55;i++)flyers.push({x:lerp(-700,700,Math.random()),y:lerp(-2250,-1450,Math.random()),vx:lerp(-40,40,Math.random()),vy:lerp(-20,20,Math.random()),male:Math.random()<.6,ph:Math.random()*6,intro:true});
-  capEl.classList.remove('show');
+  capEl.classList.remove('show');mode='intro';menuEl.classList.remove('open');clearTimeout(liveTimer);setCtrl();
 }
 
 const tunnelP=i=>{const c=chambers[i];if(i===0)return simStarted?1:digP;return clamp((day-c.born)/15,0,1)};
@@ -324,20 +344,33 @@ function draw(){
   for(const f of flyers){if(f.delay>0)continue;drawAnt(f.x,f.y,Math.atan2(f.vy,f.vx)*.3+(f.vx<0?Math.PI:0),f.male?13:20,f.male?'#3b2418':'#8a3b1b',0,{wings:true,flap:Math.abs(Math.sin(f.ph)),still:true})}
   // HUD
   if(!simStarted){hudL.textContent=T<34?'Revoada · outubro':'A fundação · outubro';hudR.textContent='Uma rainha sozinha'}
-  else{const y=Math.floor(day/365)+1,m=MES[dateOf(day).m];hudL.textContent='Ano '+y+' · dia '+Math.floor(day+1)+' · '+m+' · '+(rainy(day)?'chuvas':'seca');const N=pop(day);hudR.textContent=N<1?'Operárias: ainda nenhuma':'Operárias ≈ '+fmt(N)}
+  else{const y=Math.floor(day/365)+1,m=MES[dateOf(day).m];hudL.textContent=(mode==='live'?'● Ao vivo · ':'')+'Ano '+y+' · dia '+Math.floor(day+1)+' · '+m+' · '+(rainy(day)?'chuvas':'seca');const N=pop(day);hudR.textContent=N<1?'Operárias: ainda nenhuma':'Operárias ≈ '+fmt(N)}
 }
 
 // ---------- laço ----------
 let last=performance.now();
 function frame(now){const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;
-  if(!paused){const m=userMul,am=Math.min(m,4)*dt;if(!simStarted){T+=am;if(T>=48){simStarted=true}}else day+=dt*m*dps(day);update(dt,am)}
+  if(!paused||mode==='live'){const m=userMul,am=Math.min(m,4)*dt;if(mode==='intro'){T+=am;if(T>=48){simStarted=true;openMenu()}}else if(mode==='story')day+=dt*m*dps(day);else if(mode==='live')day=liveDay();update(dt,mode==='story'||mode==='intro'?am:dt)}
   draw();requestAnimationFrame(frame)}
 document.querySelectorAll('#ctrl button[data-m]').forEach(b=>b.addEventListener('click',()=>{userMul=+b.dataset.m;document.querySelectorAll('#ctrl button[data-m]').forEach(x=>x.classList.toggle('on',x===b));if(paused){paused=false;bP.textContent='⏸ Pausar'}}));
 const bP=document.getElementById('bPause');bP.addEventListener('click',()=>{paused=!paused;bP.textContent=paused?'▶ Continuar':'⏸ Pausar'});
-document.getElementById('bReset').addEventListener('click',()=>{reset()});
+const menuEl=document.getElementById('menu');
+function fmtAge(d){d=Math.floor(d);if(d<1)return'menos de um dia';if(d<365)return d+(d===1?' dia':' dias');const y=Math.floor(d/365),r=d%365;return y+(y===1?' ano':' anos')+(r?' e '+r+(r===1?' dia':' dias'):'')}
+function setCtrl(){const show=(id,on)=>{document.getElementById(id).style.display=on?'':'none'};show('bSkip',mode==='intro');show('bMenu',mode!=='intro');document.querySelectorAll('#ctrl .sp').forEach(b=>b.style.display=mode==='story'?'':'none')}
+function openMenu(){if(mode==='intro'||mode==='menu')mode='menu';document.getElementById('mText').textContent='Esta colônia de verdade foi fundada em 18 de dezembro de 2026 e cresce sozinha, mesmo com a página fechada: cada hora aqui fora é um dia para ela. Hoje ela tem '+fmtAge(liveDay())+'.';menuEl.classList.add('open');setCtrl()}
+function newSim(d){day=d;ants=[];flyers=[];wings=null;simStarted=true;T=48;sealed=d<85;heapH=6;dayCapI=0;nextRevoada=1100;while(nextRevoada<=d)nextRevoada+=365;clearTimeout(liveTimer)}
+document.getElementById('mLive').addEventListener('click',()=>{menuEl.classList.remove('open');const d=liveDay();newSim(d);mode='live';paused=false;setCtrl();
+  let idx=-1;DAY_CAPS.forEach((c,i)=>{if(c[0]<=d)idx=i});dayCapI=idx+1;
+  showCap('Colônia ao vivo','Ela tem '+fmtAge(d)+'. Cada hora aqui fora é um dia para ela, então volte mais tarde para ver como cresceu.');
+  if(idx>=0)liveTimer=setTimeout(()=>{if(mode==='live')showCap(DAY_CAPS[idx][1],DAY_CAPS[idx][2])},8000)});
+document.getElementById('mReplay').addEventListener('click',()=>{reset()});
+document.getElementById('mStory').addEventListener('click',()=>{menuEl.classList.remove('open');newSim(0);mode='story';paused=false;bP.textContent='⏸ Pausar';setCtrl()});
+document.getElementById('bMenu').addEventListener('click',()=>openMenu());
+document.getElementById('bSkip').addEventListener('click',()=>{if(mode==='intro')T=Math.max(T,47.9)});
+menuEl.addEventListener('click',e=>{if(e.target===menuEl&&mode!=='menu')menuEl.classList.remove('open')});
 window.addEventListener('resize',resize);
 resize();reset();requestAnimationFrame(frame);
-window.__sim={get day(){return day},get T(){return T},get ants(){return ants},chambers,setMul:m=>userMul=m};
+window.__sim={click:id=>document.getElementById(id).__click&&document.getElementById(id).__click(),get mode(){return mode},get day(){return day},get T(){return T},get ants(){return ants},chambers,setMul:m=>userMul=m};
 })();
 </script>
 </body>
