@@ -344,7 +344,7 @@ function draw(){
   for(const f of flyers){if(f.delay>0)continue;drawAnt(f.x,f.y,Math.atan2(f.vy,f.vx)*.3+(f.vx<0?Math.PI:0),f.male?13:20,f.male?'#3b2418':'#8a3b1b',0,{wings:true,flap:Math.abs(Math.sin(f.ph)),still:true})}
   // HUD
   if(!simStarted){hudL.textContent=T<34?'Revoada · outubro':'A fundação · outubro';hudR.textContent='Uma rainha sozinha'}
-  else{const y=Math.floor(day/365)+1,m=MES[dateOf(day).m];hudL.textContent=(mode==='live'?'● Ao vivo · ':'')+'Ano '+y+' · dia '+Math.floor(day+1)+' · '+m+' · '+(rainy(day)?'chuvas':'seca');const N=pop(day);hudR.textContent=N<1?'Operárias: ainda nenhuma':'Operárias ≈ '+fmt(N)}
+  else{const y=Math.floor(day/365)+1,m=MES[dateOf(day).m];hudL.textContent=(mode==='live'?'● Ao vivo · ':'')+'Ano '+y+' · dia '+Math.floor(day+1)+' · '+m+' · '+(rainy(day)?'chuvas':'seca');const N=pop(day);let nc=0,nf=0;chambers.forEach((c,i)=>{if(roomP(i)>0)nc++;if(c.type!=='lixo'&&fill(i)>0)nf++});hudR.textContent=(N<1?'Operárias: ainda nenhuma':'Operárias ≈ '+fmt(N))+' · câmaras: '+nc+' · hortas de fungo: '+nf}
 }
 
 // ---------- laço ----------
