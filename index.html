@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Do alfinete ao foguete · Colônia de saúvas</title>
+<style>
+html,body{margin:0;height:100%;background:#1b1209;overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#fff}
+canvas{display:block;width:100vw;height:100vh}
+#hud{position:fixed;top:10px;left:10px;right:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;pointer-events:none}
+.pill{background:rgba(0,0,0,.5);border-radius:999px;padding:6px 12px;font-size:14px}
+#ctrl{display:flex;gap:6px;pointer-events:auto;flex-wrap:wrap}
+#ctrl button{background:rgba(0,0,0,.5);color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:999px;padding:6px 12px;font-size:14px;cursor:pointer}
+#ctrl button.on{background:#e9a23b;color:#2a1a08;border-color:#e9a23b}
+#cap{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);width:min(720px,calc(100vw - 24px));background:rgba(0,0,0,.62);border-radius:14px;padding:12px 16px;font-size:17px;line-height:1.4;box-sizing:border-box;opacity:0}
+#cap.show{animation:fade .8s forwards}
+@keyframes fade{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}
+#capT{display:block;color:#f3c26b;font-size:13px;font-weight:600;margin-bottom:3px;letter-spacing:.03em;text-transform:uppercase}
+#note{position:fixed;right:12px;bottom:4px;font-size:10px;opacity:.5}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">
+  <div style="display:flex;gap:8px;flex-wrap:wrap"><span class="pill" id="hudL">Revoada</span><span class="pill" id="hudR"></span></div>
+  <div id="ctrl">
+    <button id="bPause">⏸ Pausar</button>
+    <button data-m="1" class="on">1×</button>
+    <button data-m="4">4×</button>
+    <button data-m="12">12×</button>
+    <button id="bReset">↺ Recomeçar</button>
+  </div>
+</div>
+<div id="cap"><span id="capT"></span><span id="capX"></span></div>
+<div id="note">Desenho simples · números aproximados · saúva (Atta) do cerrado</div>
+<script>
+(()=>{
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+const capEl=document.getElementById('cap'),capT=document.getElementById('capT'),capX=document.getElementById('capX');
+const hudL=document.getElementById('hudL'),hudR=document.getElementById('hudR');
+const VH=900;let CW,CH,DPR,VW,S,OX,OY;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),lerp=(a,b,u)=>a+(b-a)*u;
+const ease=u=>{u=clamp(u,0,1);return u<.5?2*u*u:1-Math.pow(-2*u+2,2)/2};
+function rng(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const MES=['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+
+// ---------- cenário fixo ----------
+let plants=[];
+const R0=rng(3);
+const clouds=[];for(let i=0;i<16;i++)clouds.push({x:lerp(-1400,1400,R0()),y:lerp(-2500,-320,R0()),s:lerp(.6,1.5,R0())});
+const pebbles=[];for(let i=0;i<300;i++)pebbles.push({x:lerp(-1800,1800,R0()),y:lerp(18,780,R0()),r:lerp(1.5,4.5,R0()),c:R0()<.5?'#7d3a1c':'#b0623a'});
+const grass=[];for(let x=-1900;x<1900;x+=7+R0()*6)grass.push({x,h:lerp(5,13,R0()),l:R0()-.5});
+const farTrees=[];for(let i=0;i<40;i++)farTrees.push({x:lerp(-1900,1900,R0()),h:lerp(14,30,R0())});
+const drops=[];for(let i=0;i<160;i++)drops.push({x:R0(),y:R0(),s:lerp(.7,1.3,R0())});
+
+function resize(){
+  DPR=Math.min(2,window.devicePixelRatio||1);CW=window.innerWidth;CH=window.innerHeight;
+  cv.width=Math.round(CW*DPR);cv.height=Math.round(CH*DPR);
+  VW=clamp(VH*CW/CH,620,1800);S=Math.min(CW/VW,CH/VH);OX=(CW-VW*S)/2;OY=(CH-VH*S)/2;
+  const L=Math.min(VW/2-40,640),pr=rng(11);
+  plants=[-0.94,-0.64,0.67,0.95].map(f=>({x:f*L,h:lerp(55,95,pr()),bush:pr()<.35}));
+  const deco=[];for(let x=-1700;x<=1700;x+=lerp(150,260,pr())){if(Math.abs(x)>L+60)deco.push({x,h:lerp(50,100,pr()),bush:pr()<.4,deco:true})}
+  plants=plants.concat(deco);
+}
+
+// ---------- ninho ----------
+function curve(x0,y0,x1,y1,bend){const mx=(x0+x1)/2+bend,my=(y0+y1)/2,pts=[];for(let i=0;i<=16;i++){const u=i/16;pts.push({x:(1-u)*(1-u)*x0+2*(1-u)*u*mx+u*u*x1,y:(1-u)*(1-u)*y0+2*(1-u)*u*my+u*u*y1})}return pts}
+function genChambers(){
+  const r=rng(7);
+  const ch=[{x:8,y:160,rx:34,ry:20,parent:-1,born:-1,type:'rainha'}];
+  ch[0].tunnel=curve(0,0,8,160,-12);
+  for(let i=1;i<16;i++){
+    let best=null;
+    for(let k=0;k<400&&!best;k++){
+      const p=Math.floor(r()*ch.length),P=ch[p];
+      const ang=lerp(.12*Math.PI,.88*Math.PI,r()),d=lerp(95,165,r());
+      const x=P.x+Math.cos(ang)*d*1.45,y=P.y+Math.sin(ang)*d*.78;
+      if(Math.abs(x)>255||y<115||y>610)continue;
+      if(ch.some(c=>Math.hypot((c.x-x)/1.35,c.y-y)<78))continue;
+      best={x,y,p};
+    }
+    if(!best)break;
+    const P=ch[best.p];
+    ch.push({x:best.x,y:best.y,rx:lerp(30,42,r()),ry:lerp(17,23,r()),parent:best.p,born:150+(i-1)*65,type:'fungo',tunnel:curve(P.x,P.y,best.x,best.y,(r()-.5)*60)});
+  }
+  let li=-1;ch.forEach((c,i)=>{if(i>=4&&(li<0||c.y>ch[li].y))li=i});if(li>0)ch[li].type='lixo';
+  ch.forEach((c,i)=>{const rr=rng(100+i);c.blobs=[];for(let k=0;k<34;k++){const a=rr()*Math.PI*2,d=Math.sqrt(rr());c.blobs.push({x:Math.cos(a)*d*c.rx*.75,y:Math.sin(a)*d*c.ry*.55+c.ry*.15,r:lerp(3,6.5,rr())})}c.blobs.sort((a,b)=>b.y-a.y)});
+  return ch;
+}
+const chambers=genChambers();
+const LIXO=chambers.findIndex(c=>c.type==='lixo');
+
+// ---------- estado ----------
+let T,day,clock,ants,flyers,wings,simStarted,paused=false,userMul=1,digP,f0rp,sealed,heapH,capI,dayCapI,nextRevoada,revoadas;
+function reset(){
+  T=0;day=0;clock=0;ants=[];flyers=[];wings=null;simStarted=false;digP=0;f0rp=0;sealed=false;heapH=0;capI=0;dayCapI=0;nextRevoada=1100;revoadas=0;
+  for(let i=0;i<55;i++)flyers.push({x:lerp(-700,700,Math.random()),y:lerp(-2250,-1450,Math.random()),vx:lerp(-40,40,Math.random()),vy:lerp(-20,20,Math.random()),male:Math.random()<.6,ph:Math.random()*6,intro:true});
+  capEl.classList.remove('show');
+}
+
+const tunnelP=i=>{const c=chambers[i];if(i===0)return simStarted?1:digP;return clamp((day-c.born)/15,0,1)};
+const roomP=i=>{const c=chambers[i];if(i===0)return simStarted?1:f0rp;return clamp((day-c.born-15)/40,0,1)};
+const usable=i=>i===0?simStarted:(simStarted&&day>=chambers[i].born+55);
+function building(){for(let i=1;i<chambers.length;i++){const c=chambers[i];if(day>=c.born&&day<c.born+55)return i}return -1}
+function fill(i){const c=chambers[i];if(!simStarted)return 0;if(i===0)return day<1?0:.04+.9*clamp(day/220,0,1);if(c.type==='lixo')return clamp((day-c.born-55)/300,0,1);return clamp((day-c.born-55)/120,0,1)}
+
+const AN=[[55,1],[70,12],[90,40],[180,250],[365,2500],[730,30000],[1095,250000],[1460,1000000],[1825,2500000],[3650,5000000]];
+function pop(d){if(d<55)return 0;for(let i=1;i<AN.length;i++){if(d<=AN[i][0]){const[a,va]=AN[i-1],[b,vb]=AN[i];return Math.exp(lerp(Math.log(va),Math.log(vb),(d-a)/(b-a)))}}return AN[AN.length-1][1]}
+function visible(N){if(N<=0)return 0;return Math.min(Math.ceil(N),Math.round(30+40*Math.log10(N/30+1)),170)}
+function fmt(N){N=Math.round(N);if(N<1000)return String(N);if(N<1e6)return(N/1000).toFixed(N<1e4?1:0).replace('.',',')+' mil';return(N/1e6).toFixed(1).replace('.',',')+' milhões'}
+function dps(d){return d<100?2:d<420?6:14}
+function dateOf(d){const dt=new Date(Date.UTC(2025,9,15)+Math.floor(d)*86400000);return{m:dt.getUTCMonth()}}
+function rainy(d){const m=dateOf(d).m;return m>=9||m<=2}
+
+function moundGeom(){if(!simStarted||day<85)return null;const u=clamp((day-85)/700,0,1);return{H:4+34*Math.pow(u,.7),W:30+80*u}}
+function moundH(x){let h=0;if(heapH>0){const d=(x-18)/13;if(Math.abs(d)<1)h=heapH*(1-d*d)}const g=moundGeom();if(g){const d=x/g.W;if(Math.abs(d)<1)h=Math.max(h,g.H*.5*(1+Math.cos(Math.PI*d)))}return h}
+const surfY=x=>-moundH(x);
+const entrance=()=>({x:0,y:-moundH(0)});
+
+// ---------- rotas ----------
+function anc(i){const o=[];while(i!==-1){o.push(i);i=chambers[i].parent}o.push(-1);return o}
+function route(a,b){
+  if(a===b)return[];
+  const A=anc(a),B=anc(b),l=A.find(n=>B.includes(n)),pts=[];
+  for(const n of A){if(n===l)break;pts.push(...chambers[n].tunnel.slice().reverse())}
+  const down=[];for(const n of B){if(n===l)break;down.unshift(chambers[n].tunnel)}
+  for(const t of down)pts.push(...t);
+  if(b===-1)pts.push(entrance());
+  if(a===-1)pts.unshift(entrance());
+  return pts.map(p=>({x:p.x,y:p.y}));
+}
+function surfPts(x0,x1,off){const pts=[],n=Math.max(2,Math.ceil(Math.abs(x1-x0)/12));for(let i=1;i<=n;i++){const x=lerp(x0,x1,i/n);pts.push({x,y:surfY(x)-off})}return pts}
+function wanderPts(i,n){const c=chambers[i],pts=[];for(let k=0;k<n;k++){const a=Math.random()*Math.PI*2,d=Math.sqrt(Math.random());pts.push({x:c.x+Math.cos(a)*d*c.rx*.72,y:c.y+Math.sin(a)*d*c.ry*.5})}return pts}
+function rooms(){const o=[];chambers.forEach((c,i)=>{if(usable(i)&&c.type!=='lixo')o.push(i)});return o}
+
+// ---------- formigas ----------
+function spawnAnt(){const r=Math.random(),c=chambers[0];let size=r<.45?7:10;if(r>=.95&&day>450)size=15;
+  ants.push({r,size,soldier:size>14,x:c.x+lerp(-14,14,Math.random()),y:c.y+lerp(-4,6,Math.random()),ang:Math.random()*6,loc:0,plan:[],leg:Math.random()*6,carry:null})}
+function role(a){if(day<85)return'jard';if(a.soldier)return'sold';if(a.r<.45)return'jard';if(a.r<.57)return'esc';return'cort'}
+function planAnt(a){
+  const P=a.plan;let cur=a.loc;const off=a.size*.3;
+  const go=(pts,sp)=>P.push({k:'go',pts,sp:sp||1}),wait=t=>P.push({k:'wait',t}),doo=f=>P.push({k:'do',f});
+  const moveTo=i=>{if(cur!==i){go(route(cur,i));cur=i;doo(()=>{a.loc=i})}};
+  const rs=rooms();
+  const forage=()=>{
+    const pl=pick(plants.filter(p=>!p.deco));if(!pl)return;
+    moveTo(-1);const e=entrance();
+    go(surfPts(e.x,pl.x-4,off));
+    const climb=[{x:pl.x-2,y:-pl.h*.35},{x:pl.x,y:-pl.h*.6}];
+    go(climb,.7);wait(.8+Math.random()*1.5);doo(()=>{a.carry='folha'});
+    go([{x:pl.x-2,y:-pl.h*.35},{x:pl.x-4,y:surfY(pl.x-4)-off}],.7);
+    go(surfPts(pl.x-4,e.x,off).concat([entrance()]),.85);
+    moveTo(pick(rs));doo(()=>{a.carry=null});go(wanderPts(cur,1),.6);
+  };
+  const R=role(a);
+  if(R==='jard'){let t=cur;if(t<0||!usable(t)||chambers[t].type==='lixo'||Math.random()<.2)t=pick(rs);moveTo(t);go(wanderPts(t,2+Math.floor(Math.random()*3)),.55);wait(.4+Math.random()*2);return}
+  if(R==='sold'){if(Math.random()<.5){moveTo(-1);const g=moundGeom(),w=g?g.W:30,e=entrance(),x=lerp(-w,w,Math.random());go(surfPts(e.x,x,off));wait(1+Math.random()*2);go(surfPts(x,e.x,off));moveTo(pick(rs))}else{moveTo(pick(rs));go(wanderPts(cur,2),.5);wait(1+Math.random()*2)}return}
+  if(R==='esc'){
+    const b=building();
+    if(b>0){const c=chambers[b];moveTo(c.parent);const tp=tunnelP(b),n=Math.max(1,Math.floor(tp*16));let pts=c.tunnel.slice(0,n+1).map(p=>({x:p.x,y:p.y}));if(roomP(b)>0)pts=pts.concat(wanderPts(b,1));
+      go(pts,.8);wait(1+Math.random());doo(()=>{a.carry='terra'});go(pts.slice().reverse(),.8);
+      moveTo(-1);const g=moundGeom(),w=g?g.W:30,side=Math.random()<.5?-1:1,e=entrance(),x=side*w*lerp(.4,.9,Math.random());
+      go(surfPts(e.x,x,off));doo(()=>{a.carry=null});go(surfPts(x,e.x,off).concat([entrance()]));return}
+    if(LIXO>0&&usable(LIXO)&&Math.random()<.5){moveTo(pick(rs));wait(.6);doo(()=>{a.carry='lixo'});moveTo(LIXO);go(wanderPts(LIXO,1),.6);doo(()=>{a.carry=null});return}
+  }
+  forage();
+  if(!P.length){wait(1)}
+}
+function angTo(a,b,u){let d=b-a;while(d>Math.PI)d-=2*Math.PI;while(d<-Math.PI)d+=2*Math.PI;return a+d*u}
+function stepAnt(a,dt){
+  if(!a.plan.length)planAnt(a);
+  const s=a.plan[0];if(!s)return;
+  if(s.k==='go'){if(!s.pts.length){a.plan.shift();return}
+    const p=s.pts[0],dx=p.x-a.x,dy=p.y-a.y,d=Math.hypot(dx,dy),sp=s.sp*(18+a.size*3.5)*dt;
+    if(d<=sp){a.x=p.x;a.y=p.y;s.pts.shift()}else{a.x+=dx/d*sp;a.y+=dy/d*sp;a.ang=angTo(a.ang,Math.atan2(dy,dx),Math.min(1,dt*10))}
+    a.leg+=sp*.9;
+  }else if(s.k==='wait'){s.t-=dt;if(s.t<=0)a.plan.shift()}
+  else{s.f();a.plan.shift()}
+}
+
+// ---------- legendas ----------
+const INTRO_CAPS=[
+ [.3,'Cerrado de Montes Claros (MG)','Começo da estação das chuvas. Depois de uma boa chuva, as saúvas fazem a revoada.'],
+ [5,'A revoada','Milhares de içás (as futuras rainhas) e bitus (os machos) saem voando do formigueiro para acasalar no ar.'],
+ [10,'Esta é uma içá','Ela já acasalou durante o voo e vai guardar esse esperma pela vida inteira. Na boca, traz um pedacinho do fungo do formigueiro onde nasceu.'],
+ [15.5,'A descida','Agora ela desce para escolher onde começar uma colônia nova. A maioria das içás não sobrevive a esta hora: pássaros e outros bichos comem muitas delas.'],
+ [24.3,'Pouso','Ela pousa na terra vermelha do cerrado.'],
+ [26.5,'Adeus, asas','A primeira coisa que ela faz é arrancar as próprias asas. Ela nunca mais vai voar.'],
+ [30.5,'Por dentro da terra','Agora vamos olhar o chão em corte, como uma fatia, para ver o que ela faz lá embaixo.'],
+ [35,'Cavando','Sozinha, ela cava um túnel quase reto para baixo e joga a terra para fora.'],
+ [44.5,'A primeira câmara','No fim do túnel, a uns 20 centímetros de profundidade, ela abre uma salinha. Depois fecha a entrada por dentro e fica trancada lá embaixo.']
+];
+const DAY_CAPS=[
+ [1,'A horta de fungo','Ela cospe o pedacinho de fungo que trouxe e começa uma horta, adubada com as próprias fezes. Esse fungo vai ser a comida da colônia.'],
+ [5,'Os primeiros ovos','Ela começa a pôr ovos. Alguns ela mesma come: são ovos de alimento. A rainha não sai para comer; vive da reserva do corpo, inclusive dos músculos das asas, que não servem mais.'],
+ [18,'Larvas','Os ovos viram larvas, bichinhos brancos sem pernas. Elas comem fungo e ovos.'],
+ [36,'Pupas','As larvas viram pupas. É nessa fase, paradinha como uma estátua branca, que o corpo de formiga se forma.'],
+ [55,'Nascem as operárias!','Quase dois meses depois da revoada, nascem as primeiras operárias. São pequenas, todas fêmeas e filhas da rainha. Elas passam a cuidar do fungo e das irmãs.'],
+ [85,'A porta se abre','As operárias abrem a entrada do formigueiro e saem pela primeira vez para a luz.'],
+ [95,'Cortadeiras','Começa o trabalho que dá nome à saúva: cortar folhas. Mas elas não comem as folhas. As folhas adubam o fungo, e o fungo alimenta a colônia. A saúva é uma agricultora.'],
+ [150,'Novas câmaras','A colônia cresce e precisa de espaço. As operárias cavam novas câmaras e levam a terra para fora, formando o monte de terra solta em cima do formigueiro.'],
+ [210,'Agora ela só põe ovos','A rainha não cuida mais da horta. Daqui para frente, ela só põe ovos. Uma rainha de saúva pode viver mais de 10 anos e pôr milhões de ovos.'],
+ [280,'Cada tamanho, uma função','As menores operárias cuidam do fungo e das crias. As médias cortam e carregam folhas. Ninguém manda: cada uma reage ao que encontra pelo caminho.'],
+ [365,'Um ano','A colônia já tem alguns milhares de operárias.'],
+ [460,'Soldados','Aparecem os soldados: as maiores operárias, com cabeça enorme e mandíbulas fortes. Elas defendem o formigueiro.'],
+ [730,'Dois anos','O sauveiro continua crescendo. Um ninho adulto pode ter milhões de formigas, centenas de câmaras e vários metros de profundidade.'],
+ [1100,'Três anos: a nova revoada','A colônia está adulta e, nesta época de chuva, produz suas próprias içás e bitus. Eles saem voando, e o ciclo recomeça em outro lugar do cerrado.'],
+ [1500,'Daqui para frente','A colônia segue crescendo enquanto a rainha viver. Quando ela morre, o formigueiro inteiro acaba, porque só ela põe os ovos.']
+];
+if(LIXO>0){DAY_CAPS.push([chambers[LIXO].born+60,'A lixeira','Uma câmara mais funda vira lixeira. O fungo velho e o lixo ficam longe da horta, para não trazer doença.']);DAY_CAPS.sort((a,b)=>a[0]-b[0])}
+function showCap(h,x){capT.textContent=h;capX.textContent=x;capEl.classList.remove('show');void capEl.offsetWidth;capEl.classList.add('show')}
+
+// ---------- atualização ----------
+function queenIntro(){
+  const x14=140*Math.sin(14*.55),y14=-1850+70*Math.sin(14*1.2);
+  if(T<14)return{x:140*Math.sin(T*.55),y:-1850+70*Math.sin(T*1.2),fly:true};
+  if(T<24){const u=ease((T-14)/10);return{x:lerp(x14,0,u)+22*Math.sin(T*2.2)*(1-u),y:lerp(y14,-6,u),fly:true}}
+  if(T<34)return{x:T>27.5?Math.sin((T-27.5)*1.4)*5:0,y:-6,fly:false};
+  if(T<44){const t=chambers[0].tunnel,f=clamp((T-34)/10,0,1)*(t.length-1),i=Math.floor(f),u=f-i,p=t[i],q=t[Math.min(i+1,t.length-1)];return{x:lerp(p.x,q.x,u),y:lerp(p.y,q.y,u),fly:false,ang:Math.atan2(q.y-p.y,q.x-p.x)}}
+  const c=chambers[0];return{x:c.x-10+Math.sin(T)*3,y:c.y+6,fly:false,ang:0};
+}
+let qPrev={x:0,y:-1850},qAng=0;
+function update(dt,adt){
+  clock+=adt;
+  if(!simStarted){
+    while(capI<INTRO_CAPS.length&&T>=INTRO_CAPS[capI][0]){showCap(INTRO_CAPS[capI][1],INTRO_CAPS[capI][2]);capI++}
+    digP=clamp((T-34)/10,0,1);heapH=digP*6;f0rp=clamp((T-44)/3,0,1);sealed=T>=47.3;
+    if(T>=26&&!wings){const q=queenIntro();wings=[{x:q.x-6,y:q.y-6,vx:-8,vy:-12,a:0,va:-1.2},{x:q.x+2,y:q.y-7,vx:10,vy:-15,a:0,va:1.5}]}
+  }else{
+    while(dayCapI<DAY_CAPS.length&&day>=DAY_CAPS[dayCapI][0]){if(dayCapI===DAY_CAPS.length-1||day<DAY_CAPS[dayCapI+1][0])showCap(DAY_CAPS[dayCapI][1],DAY_CAPS[dayCapI][2]);dayCapI++}
+    sealed=day<85;
+    const V=visible(pop(day));let guard=0;while(ants.length<V&&guard++<20)spawnAnt();
+    for(const a of ants)stepAnt(a,adt);
+    if(day>=nextRevoada){revoadas++;nextRevoada+=365;const e=entrance();for(let i=0;i<45;i++)flyers.push({x:e.x+lerp(-6,6,Math.random()),y:e.y-2,vx:lerp(-50,50,Math.random()),vy:lerp(-70,-25,Math.random()),male:Math.random()<.6,ph:Math.random()*6,delay:Math.random()*4});
+      if(revoadas>1)showCap('Mais uma revoada','Ano '+(Math.floor(day/365)+1)+': mais içás e bitus saem para fundar novas colônias.')}
+  }
+  if(wings)for(const w of wings){if(w.y<-1.5){w.x+=w.vx*adt;w.y+=w.vy*adt;w.vy+=25*adt;w.a+=w.va*adt;w.vx*=.98}else{w.y=-1.5;w.vx=0;w.vy=0}}
+  if(simStarted&&wings&&day>30)wings=null;
+  // revoada (voadores)
+  for(const f of flyers){if(f.delay>0){f.delay-=adt;continue}
+    f.ph+=adt*30;
+    if(f.intro){f.vx+=lerp(-60,60,Math.random())*adt;f.vy+=lerp(-60,60,Math.random())*adt;f.vx=clamp(f.vx,-70,70);f.vy=clamp(f.vy,-40,40);f.x+=f.vx*adt;f.y+=f.vy*adt;
+      if(f.x<-VW/2-80)f.x=VW/2+60;if(f.x>VW/2+80)f.x=-VW/2-60;if(f.y<-2300)f.vy=Math.abs(f.vy);if(f.y>-1350)f.vy=-Math.abs(f.vy)}
+    else{f.vx+=lerp(-40,40,Math.random())*adt;f.vy-=12*adt;f.x+=f.vx*adt;f.y+=f.vy*adt}}
+  flyers=flyers.filter(f=>f.intro?(!simStarted):f.y>-1200);
+}
+
+// ---------- desenho ----------
+function ell(x,y,rx,ry,rot){ctx.beginPath();ctx.ellipse(x,y,Math.max(.1,rx),Math.max(.1,ry),rot||0,0,Math.PI*2);ctx.fill()}
+function drawAnt(x,y,ang,L,col,leg,o){
+  o=o||{};ctx.save();ctx.translate(x,y);ctx.rotate(ang);
+  const sw=Math.sin(leg);ctx.strokeStyle=col;ctx.lineWidth=Math.max(.7,L*.06);ctx.lineCap='round';ctx.lineJoin='round';
+  for(let i=-1;i<=1;i++){for(const side of[-1,1]){const k=((i+1)%2===0?1:-1)*side*sw*(o.still?0:1),bx=i*L*.09;ctx.beginPath();ctx.moveTo(bx,0);ctx.lineTo(bx+L*.06+k*L*.12,side*L*.2);ctx.lineTo(bx+i*L*.16+k*L*.2,side*L*.32);ctx.stroke()}}
+  const hr=o.big?L*.16:L*.11,hx=L*.3+(o.big?L*.04:0);
+  ctx.beginPath();ctx.moveTo(hx+hr*.5,-hr*.4);ctx.lineTo(hx+L*.28,-L*.17);ctx.lineTo(hx+L*.44,-L*.1);ctx.moveTo(hx+hr*.5,hr*.4);ctx.lineTo(hx+L*.28,L*.17);ctx.lineTo(hx+L*.44,L*.1);ctx.stroke();
+  ctx.fillStyle=col;ell(-L*.3,0,L*.22,L*.16);ell(-L*.12,0,L*.05,L*.04);ell(0,0,L*.15,L*.075);ell(hx,0,hr,hr*.92);
+  ctx.fillStyle='rgba(255,255,255,.25)';ell(-L*.34,-L*.05,L*.08,L*.04);
+  if(o.wings){ctx.fillStyle='rgba(230,238,255,.55)';ctx.strokeStyle='rgba(90,100,130,.55)';ctx.lineWidth=Math.max(.6,L*.03);
+    const fl=o.flap||0;for(const side of[-1,1]){ctx.save();ctx.rotate(side*(.28+fl*.55));ctx.beginPath();ctx.ellipse(-L*.42,side*L*.12,L*.52,L*.13,0,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.restore()}}
+  ctx.restore();
+}
+function drawCarry(a){if(!a.carry)return;const hx=a.x+Math.cos(a.ang)*a.size*.35,hy=a.y+Math.sin(a.ang)*a.size*.35,L=a.size;
+  if(a.carry==='folha'){ctx.fillStyle='#5cb83c';ctx.strokeStyle='#2f7a1f';ctx.lineWidth=.8;ctx.beginPath();ctx.moveTo(hx,hy);ctx.lineTo(hx-L*.7,hy-L*1.15);ctx.lineTo(hx+L*.55,hy-L*1.05);ctx.closePath();ctx.fill();ctx.stroke()}
+  else{ctx.fillStyle=a.carry==='terra'?'#c06a3c':'#6d6253';ell(hx,hy,L*.22,L*.2)}}
+function drawTree(p,green){
+  const x=p.x,h=p.h;ctx.strokeStyle='#5b3a22';ctx.lineCap='round';
+  if(!p.bush){ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(x,0);ctx.bezierCurveTo(x-12,-h*.3,x+14,-h*.55,x+2,-h*.8);ctx.stroke();ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x+3,-h*.55);ctx.quadraticCurveTo(x+18,-h*.7,x+24,-h*.85);ctx.moveTo(x-1,-h*.6);ctx.quadraticCurveTo(x-16,-h*.7,x-22,-h*.82);ctx.stroke();
+    ctx.fillStyle=green;ell(x,-h*.92,h*.34,h*.17);ell(x-h*.26,-h*.84,h*.2,h*.13);ell(x+h*.27,-h*.86,h*.2,h*.13);ctx.fillStyle='rgba(255,255,255,.12)';ell(x-h*.06,-h*.98,h*.18,h*.07)}
+  else{ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,-h*.5);ctx.stroke();ctx.fillStyle=green;ell(x,-h*.55,h*.32,h*.2);ell(x-h*.2,-h*.38,h*.2,h*.14);ell(x+h*.22,-h*.4,h*.2,h*.14)}
+}
+function brood(c,nE,nL,nP,seed){const r=rng(seed);
+  ctx.fillStyle='#fffdf3';for(let i=0;i<nE;i++){ell(c.x+10+lerp(-6,6,r()),c.y+lerp(0,8,r()),1.7,1.2,r()*3)}
+  for(let i=0;i<nL;i++){const x=c.x-4+lerp(-7,7,r()),y=c.y+lerp(2,10,r());ctx.fillStyle='#f8f3e3';ell(x,y,2.8,2.4);ctx.fillStyle='#d9cfb3';ell(x+1.2,y-.6,.7,.7)}
+  for(let i=0;i<nP;i++){const x=c.x+20+lerp(-5,5,r()),y=c.y+lerp(2,10,r());ctx.fillStyle='#efe2c0';ell(x,y,3.6,1.9,.3)}
+}
+function draw(){
+  ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#1b1209';ctx.fillRect(0,0,cv.width,cv.height);
+  const q=!simStarted?queenIntro():null;
+  let camY;if(T<14)camY=-2300;else if(T<24)camY=clamp(q.y-VH*.5,-2300,-VH*.72);else if(T<30)camY=-VH*.72;else if(T<34)camY=lerp(-VH*.72,-VH*.26,ease((T-30)/4));else camY=-VH*.26;
+  ctx.setTransform(DPR*S,0,0,DPR*S,DPR*(OX+VW/2*S),DPR*(OY-camY*S));
+  const xL=-OX/S-VW/2,xR=(CW-OX)/S-VW/2,yT=camY-OY/S,yB=camY+(CH-OY)/S;
+  const wet=simStarted?rainy(day):true,green=wet?'#4f8a2e':'#8c8a3c',grassC=wet?'#6fa83a':'#c9a94a';
+  // céu
+  if(yT<0){const g=ctx.createLinearGradient(0,-2500,0,0);g.addColorStop(0,'#4f8fcf');g.addColorStop(1,wet?'#cfe8f3':'#e6dcc0');ctx.fillStyle=g;ctx.fillRect(xL,yT,xR-xL,-yT+1);
+    ctx.fillStyle='rgba(255,255,255,.85)';for(const c of clouds){if(c.y>yT-80&&c.y<40){ell(c.x,c.y,70*c.s,22*c.s);ell(c.x-40*c.s,c.y+6*c.s,40*c.s,16*c.s);ell(c.x+45*c.s,c.y+5*c.s,45*c.s,15*c.s)}}
+    // horizonte
+    ctx.fillStyle=wet?'#9db98a':'#b9b48a';ctx.beginPath();ctx.moveTo(xL,0);for(let x=xL;x<=xR+10;x+=10)ctx.lineTo(x,-(16+10*Math.sin(x*.004)+7*Math.sin(x*.011+1)));ctx.lineTo(xR+10,0);ctx.closePath();ctx.fill();
+    ctx.fillStyle=wet?'#7f9f6c':'#9c9a6e';for(const t of farTrees){if(t.x>xL-20&&t.x<xR+20){ctx.fillRect(t.x-1,-t.h-14,2,t.h);ell(t.x,-t.h-16,t.h*.45,t.h*.28)}}
+  }
+  // solo
+  if(yB>0){const g=ctx.createLinearGradient(0,0,0,800);g.addColorStop(0,'#5a2f19');g.addColorStop(.03,'#7a3b1e');g.addColorStop(.12,'#9c4a24');g.addColorStop(.5,'#a3502a');g.addColorStop(1,'#8a4021');ctx.fillStyle=g;ctx.fillRect(xL,0,xR-xL,yB+1);
+    for(const p of pebbles){if(p.x>xL&&p.x<xR&&p.y<yB){ctx.fillStyle=p.c;ell(p.x,p.y,p.r,p.r*.7)}}
+    ctx.strokeStyle='rgba(60,32,16,.45)';ctx.lineWidth=1.4;for(const p of plants){if(p.x<xL-50||p.x>xR+50)continue;for(let k=-1;k<=1;k++){ctx.beginPath();ctx.moveTo(p.x+k*3,2);ctx.quadraticCurveTo(p.x+k*28,p.h*.6,p.x+k*18+5,p.h*1.3);ctx.stroke()}}
+    // túneis e câmaras
+    ctx.lineCap='round';ctx.lineJoin='round';
+    chambers.forEach((c,i)=>{const tp=tunnelP(i);if(tp<=0)return;const n=Math.max(1,Math.round(tp*16));ctx.strokeStyle='#2a170c';ctx.lineWidth=9;ctx.beginPath();ctx.moveTo(c.tunnel[0].x,c.tunnel[0].y);for(let k=1;k<=n;k++)ctx.lineTo(c.tunnel[k].x,c.tunnel[k].y);ctx.stroke()});
+    chambers.forEach((c,i)=>{const rp=roomP(i);if(rp<=0)return;ctx.fillStyle='#4a2814';ell(c.x,c.y,c.rx*rp+2.5,c.ry*rp+2.5);ctx.fillStyle='#2a170c';ell(c.x,c.y,c.rx*rp,c.ry*rp);
+      const f=fill(i);if(f>0){const k=Math.max(1,Math.round(c.blobs.length*f)),lx=c.type==='lixo';ctx.lineWidth=.8;for(let j=0;j<k;j++){const b=c.blobs[j];ctx.fillStyle=lx?'#6d6253':'#ece6d2';ctx.strokeStyle=lx?'#4f4639':'#c8bc9b';ctx.beginPath();ctx.arc(c.x+b.x,c.y+b.y,b.r*(lx?.9:1),0,Math.PI*2);ctx.fill();ctx.stroke()}}});
+    if(simStarted){const c=chambers[0];if(day<55)brood(c,day>=5?Math.min(14,Math.floor((day-5)*.6)+1):0,day>=18?Math.min(9,Math.floor((day-18)*.5)+1):0,day>=36?Math.min(7,Math.floor((day-36)*.5)+1):0,1);else brood(c,10,7,5,1);
+      if(day>=200&&usable(1))brood(chambers[1],8,6,4,2)}
+    if(sealed){ctx.fillStyle='#7a3b1e';ctx.fillRect(-7,-1,14,24)}
+  }
+  // monte de terra
+  const g=moundGeom();
+  if(heapH>0||g){ctx.fillStyle='#b8683e';ctx.beginPath();ctx.moveTo(-130,0);for(let x=-130;x<=130;x+=3)ctx.lineTo(x,-moundH(x));ctx.lineTo(130,0);ctx.closePath();ctx.fill();
+    ctx.fillStyle='#cf7a4a';const r=rng(9);for(let i=0;i<70;i++){const x=lerp(-120,120,r()),h=moundH(x);if(h>2)ell(x,-h*r(),1.6,1.2)}
+    if(g){ctx.strokeStyle='#2a170c';ctx.lineWidth=9;ctx.beginPath();ctx.moveTo(0,1);ctx.lineTo(0,-moundH(0)+2);ctx.stroke();ctx.fillStyle='#1d0f07';ell(0,-moundH(0),6,2.5)}}
+  // capim
+  ctx.strokeStyle=grassC;ctx.lineWidth=1.6;ctx.lineCap='round';ctx.beginPath();for(const s of grass){if(s.x<xL||s.x>xR||moundH(s.x)>1)continue;ctx.moveTo(s.x,0);ctx.lineTo(s.x+s.l*6,-s.h);ctx.moveTo(s.x+2,0);ctx.lineTo(s.x+3+s.l*3,-s.h*.7)}ctx.stroke();
+  for(const p of plants){if(p.x>xL-60&&p.x<xR+60)drawTree(p,green)}
+  // chuva
+  if(simStarted&&wet&&Math.sin(day*1.7)+Math.sin(day*.53+1)>1.15){ctx.strokeStyle='rgba(210,230,255,.55)';ctx.lineWidth=1.2;ctx.beginPath();for(const d of drops){const x=xL+((d.x+clock*.05)%1)*(xR-xL),y=yT+((d.y+clock*d.s*1.2)%1)*(-yT);if(y<-3){ctx.moveTo(x,y);ctx.lineTo(x-3,y+12)}}ctx.stroke()}
+  // asas caídas
+  if(wings){for(const w of wings){ctx.save();ctx.translate(w.x,w.y);ctx.rotate(w.a);ctx.fillStyle='rgba(230,238,255,.75)';ctx.strokeStyle='rgba(90,100,130,.6)';ctx.lineWidth=.8;ctx.beginPath();ctx.ellipse(0,0,13,3.5,0,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.restore()}}
+  // formigas
+  for(const a of ants){drawAnt(a.x,a.y,a.ang,a.size,a.soldier?'#6e2a12':'#a4471f',a.leg,{big:a.soldier});drawCarry(a)}
+  // rainha
+  if(!simStarted){const dx=q.x-qPrev.x,dy=q.y-qPrev.y;if(Math.hypot(dx,dy)>.05)qAng=angTo(qAng,q.ang!==undefined?q.ang:(q.fly?Math.atan2(dy,dx)*.4+(dx<0?Math.PI:0):(dx<0?Math.PI:0)),.15);if(q.ang!==undefined)qAng=q.ang;qPrev=q;
+    drawAnt(q.x,q.y,qAng,26,'#8a3b1b',clock*8*(q.fly?0:1)+(q.x*.5),{wings:T<26,flap:q.fly?Math.abs(Math.sin(clock*25)):0,still:q.fly});
+    if(T<16||(T>23.5&&T<33)){ctx.strokeStyle='rgba(255,230,140,.9)';ctx.lineWidth=2;ctx.beginPath();ctx.arc(q.x,q.y,30,0,Math.PI*2);ctx.stroke()}}
+  else{const c=chambers[0];drawAnt(c.x-12,c.y+6,Math.sin(clock*.6)*.15,24,'#8a3b1b',0,{still:true})}
+  for(const f of flyers){if(f.delay>0)continue;drawAnt(f.x,f.y,Math.atan2(f.vy,f.vx)*.3+(f.vx<0?Math.PI:0),f.male?13:20,f.male?'#3b2418':'#8a3b1b',0,{wings:true,flap:Math.abs(Math.sin(f.ph)),still:true})}
+  // HUD
+  if(!simStarted){hudL.textContent=T<34?'Revoada · outubro':'A fundação · outubro';hudR.textContent='Uma rainha sozinha'}
+  else{const y=Math.floor(day/365)+1,m=MES[dateOf(day).m];hudL.textContent='Ano '+y+' · dia '+Math.floor(day+1)+' · '+m+' · '+(rainy(day)?'chuvas':'seca');const N=pop(day);hudR.textContent=N<1?'Operárias: ainda nenhuma':'Operárias ≈ '+fmt(N)}
+}
+
+// ---------- laço ----------
+let last=performance.now();
+function frame(now){const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;
+  if(!paused){const m=userMul,am=Math.min(m,4)*dt;if(!simStarted){T+=am;if(T>=48){simStarted=true}}else day+=dt*m*dps(day);update(dt,am)}
+  draw();requestAnimationFrame(frame)}
+document.querySelectorAll('#ctrl button[data-m]').forEach(b=>b.addEventListener('click',()=>{userMul=+b.dataset.m;document.querySelectorAll('#ctrl button[data-m]').forEach(x=>x.classList.toggle('on',x===b));if(paused){paused=false;bP.textContent='⏸ Pausar'}}));
+const bP=document.getElementById('bPause');bP.addEventListener('click',()=>{paused=!paused;bP.textContent=paused?'▶ Continuar':'⏸ Pausar'});
+document.getElementById('bReset').addEventListener('click',()=>{reset()});
+window.addEventListener('resize',resize);
+resize();reset();requestAnimationFrame(frame);
+window.__sim={get day(){return day},get T(){return T},get ants(){return ants},chambers,setMul:m=>userMul=m};
+})();
+</script>
+</body>
+</html>
