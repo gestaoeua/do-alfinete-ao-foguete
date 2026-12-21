@@ -26,6 +26,16 @@ canvas{display:block;width:100vw;height:100vh}
 #mLive{background:#e9a23b;color:#2a1a08}
 #mReplay{background:#fff;color:#2a1a08}
 #mStory{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.35)!important}
+#diario{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(20,12,6,.45);padding:16px}
+#diario.open{display:flex}
+#dBox{background:#2b1a0d;border:1px solid rgba(255,255,255,.15);border-radius:18px;padding:18px 20px;max-width:460px;width:100%;max-height:calc(100vh - 32px);overflow:auto;box-sizing:border-box;box-shadow:0 10px 40px rgba(0,0,0,.5)}
+#dBox h2{margin:0 0 10px;font-size:22px;color:#f3c26b}
+#dNext{background:rgba(233,162,59,.18);border:1px solid rgba(233,162,59,.5);border-radius:12px;padding:10px 12px;margin-bottom:12px;font-size:15px;line-height:1.4}
+#dList{list-style:none;margin:0;padding:0}
+#dList li{padding:8px 0;border-top:1px solid rgba(255,255,255,.1);font-size:15px;line-height:1.35}
+#dList b{color:#f3c26b;font-weight:600}
+.dWhen{display:block;font-size:12px;opacity:.7;margin-top:2px}
+#dClose{display:block;width:100%;min-height:44px;margin-top:12px;border-radius:12px;border:0;font-size:16px;font-weight:600;cursor:pointer;background:#e9a23b;color:#2a1a08}
 #note{position:fixed;right:12px;bottom:4px;font-size:10px;opacity:.5}
 </style>
 </head>
@@ -39,6 +49,7 @@ canvas{display:block;width:100vw;height:100vh}
     <button data-m="1" class="on sp">1×</button>
     <button data-m="4" class="sp">4×</button>
     <button data-m="12" class="sp">12×</button>
+    <button id="bDiario">📜 Diário</button>
     <button id="bMenu">☰ Menu</button>
   </div>
 </div>
@@ -49,6 +60,12 @@ canvas{display:block;width:100vw;height:100vh}
   <button id="mLive">Ver a colônia agora</button>
   <button id="mReplay">↺ Iniciar novamente</button>
   <button id="mStory">Ver os 3 primeiros anos acelerados</button>
+</div></div>
+<div id="diario"><div id="dBox">
+  <h2>📜 Diário da colônia</h2>
+  <div id="dNext"></div>
+  <ul id="dList"></ul>
+  <button id="dClose">Fechar</button>
 </div></div>
 <div id="note">Desenho simples · números aproximados · saúva (Atta) do cerrado</div>
 <script>
@@ -133,6 +150,11 @@ function fmt(N){N=Math.round(N);if(N<1000)return String(N);if(N<1e6)return(N/100
 function dps(d){return d<100?2:d<420?6:14}
 function dateOf(d){const dt=new Date(Date.UTC(2025,9,15)+Math.floor(d)*86400000);return{m:dt.getUTCMonth()}}
 function rainy(d){const m=dateOf(d).m;return m>=9||m<=2}
+// dia e noite (só ao vivo): cada dia da colônia dura 1 hora de verdade
+function sunOf(d){return -Math.cos(2*Math.PI*(d%1))}
+function darkOf(d){return mode==='live'?clamp((0.25-sunOf(d))/0.55,0,1):0}
+function periodOf(d){const h=(d%1)*24;return h<5?'madrugada':h<12?'manhã':h<18?'tarde':'noite'}
+const stars=[];{const r=rng(21);for(let i=0;i<140;i++)stars.push({x:r(),y:r(),s:lerp(.6,1.8,r()),p:r()*6})}
 
 function moundGeom(){if(!simStarted||day<85)return null;const u=clamp((day-85)/700,0,1);return{H:4+34*Math.pow(u,.7),W:30+80*u}}
 function moundH(x){let h=0;if(heapH>0){const d=(x-18)/13;if(Math.abs(d)<1)h=heapH*(1-d*d)}const g=moundGeom();if(g){const d=x/g.W;if(Math.abs(d)<1)h=Math.max(h,g.H*.5*(1+Math.cos(Math.PI*d)))}return h}
@@ -385,6 +407,14 @@ function draw(){
   for(const p of plants){if(p.x>xL-60&&p.x<xR+60)drawTree(p,green)}
   // chuva
   if(simStarted&&wet&&Math.sin(day*1.7)+Math.sin(day*.53+1)>1.15){ctx.strokeStyle='rgba(210,230,255,.55)';ctx.lineWidth=1.2;ctx.beginPath();for(const d of drops){const x=xL+((d.x+clock*.05)%1)*(xR-xL),y=yT+((d.y+clock*d.s*1.2)%1)*(-yT);if(y<-3){ctx.moveTo(x,y);ctx.lineTo(x-3,y+12)}}ctx.stroke()}
+  // noite
+  const dk=darkOf(day);
+  if(dk>0&&yT<0){const sun=sunOf(day);
+    ctx.fillStyle='rgba(8,14,40,'+(dk*.62).toFixed(3)+')';ctx.fillRect(xL,yT,xR-xL,-yT+2);
+    const tw=clamp(1-Math.abs(sun)/.35,0,1)*(1-dk*.6);if(tw>0){const gg=ctx.createLinearGradient(0,-260,0,0);gg.addColorStop(0,'rgba(255,140,60,0)');gg.addColorStop(1,'rgba(255,140,60,'+(tw*.35).toFixed(3)+')');ctx.fillStyle=gg;ctx.fillRect(xL,-260,xR-xL,262)}
+    if(dk>.35){const a=(dk-.35)/.65;for(const st of stars){const x=xL+st.x*(xR-xL),y=yT+st.y*(-yT-60);ctx.fillStyle='rgba(255,255,240,'+(a*(.55+.45*Math.sin(clock*1.5+st.p))).toFixed(3)+')';ctx.fillRect(x,y,st.s,st.s)}
+      const mu=clamp((((day%1)+.25)%1)/.5,0,1),mx=lerp(xR-90,xL+90,mu),my=yT+60+90*Math.abs(Math.cos(Math.PI*mu));
+      ctx.fillStyle='rgba(255,250,220,'+a.toFixed(3)+')';ell(mx,my,20,20);ctx.fillStyle='rgba(8,14,40,'+(a*.9).toFixed(3)+')';ell(mx+9,my-5,17,17)}}
   // asas caídas
   if(wings){for(const w of wings){ctx.save();ctx.translate(w.x,w.y);ctx.rotate(w.a);ctx.fillStyle='rgba(230,238,255,.75)';ctx.strokeStyle='rgba(90,100,130,.6)';ctx.lineWidth=.8;ctx.beginPath();ctx.ellipse(0,0,13,3.5,0,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.restore()}}
   // formigas
@@ -398,7 +428,7 @@ function draw(){
   for(const f of flyers){if(f.delay>0)continue;drawAnt(f.x,f.y,Math.atan2(f.vy,f.vx)*.3+(f.vx<0?Math.PI:0),f.male?13:20,f.male?'#3b2418':'#8a3b1b',0,{wings:true,flap:Math.abs(Math.sin(f.ph)),still:true})}
   // HUD
   if(!simStarted){hudL.textContent=T<34?'Revoada · outubro':'A fundação · outubro';hudR.textContent='Uma rainha sozinha'}
-  else{const y=Math.floor(day/365)+1,m=MES[dateOf(day).m];hudL.textContent=(mode==='live'?'● Ao vivo · ':'')+'Ano '+y+' · dia '+Math.floor(day+1)+' · '+m+' · '+(rainy(day)?'chuvas':'seca');const N=pop(day);let nc=0,nf=0;chambers.forEach((c,i)=>{if(roomP(i)>0)nc++;if(c.type!=='lixo'&&fill(i)>0)nf++});hudR.textContent=(N<1?'Operárias: ainda nenhuma':'Operárias ≈ '+fmt(N))+' · câmaras: '+nc+' · hortas de fungo: '+nf}
+  else{const y=Math.floor(day/365)+1,m=MES[dateOf(day).m];hudL.textContent=(mode==='live'?'● Ao vivo · ':'')+'Ano '+y+' · dia '+Math.floor(day+1)+(mode==='live'?' · '+periodOf(day):'')+' · '+m+' · '+(rainy(day)?'chuvas':'seca');const N=pop(day);let nc=0,nf=0;chambers.forEach((c,i)=>{if(roomP(i)>0)nc++;if(c.type!=='lixo'&&fill(i)>0)nf++});hudR.textContent=(N<1?'Operárias: ainda nenhuma':'Operárias ≈ '+fmt(N))+' · câmaras: '+nc+' · hortas de fungo: '+nf}
 }
 
 // ---------- laço ----------
@@ -410,7 +440,7 @@ document.querySelectorAll('#ctrl button[data-m]').forEach(b=>b.addEventListener(
 const bP=document.getElementById('bPause');bP.addEventListener('click',()=>{paused=!paused;bP.textContent=paused?'▶ Continuar':'⏸ Pausar'});
 const menuEl=document.getElementById('menu');
 function fmtAge(d){d=Math.floor(d);if(d<1)return'menos de um dia';if(d<365)return d+(d===1?' dia':' dias');const y=Math.floor(d/365),r=d%365;return y+(y===1?' ano':' anos')+(r?' e '+r+(r===1?' dia':' dias'):'')}
-function setCtrl(){const show=(id,on)=>{document.getElementById(id).style.display=on?'':'none'};show('bSkip',mode==='intro');show('bMenu',mode!=='intro');document.querySelectorAll('#ctrl .sp').forEach(b=>b.style.display=mode==='story'?'':'none')}
+function setCtrl(){const show=(id,on)=>{document.getElementById(id).style.display=on?'':'none'};show('bSkip',mode==='intro');show('bMenu',mode!=='intro');show('bDiario',mode==='live');document.querySelectorAll('#ctrl .sp').forEach(b=>b.style.display=mode==='story'?'':'none')}
 function openMenu(){if(mode==='intro'||mode==='menu')mode='menu';document.getElementById('mText').textContent='Esta colônia de verdade foi fundada em 18 de dezembro de 2026 e cresce sozinha, mesmo com a página fechada: cada hora aqui fora é um dia para ela. Hoje ela tem '+fmtAge(liveDay())+'.';menuEl.classList.add('open');setCtrl()}
 function newSim(d){pred=null;nextPredDay=Math.max(260,d+20);predClock=25;day=d;ants=[];flyers=[];wings=null;simStarted=true;T=48;sealed=d<85;heapH=6;dayCapI=0;nextRevoada=1100;while(nextRevoada<=d)nextRevoada+=365;clearTimeout(liveTimer)}
 document.getElementById('mLive').addEventListener('click',()=>{menuEl.classList.remove('open');const d=liveDay();newSim(d);mode='live';paused=false;setCtrl();
@@ -422,6 +452,27 @@ document.getElementById('mStory').addEventListener('click',()=>{menuEl.classList
 document.getElementById('bMenu').addEventListener('click',()=>openMenu());
 document.getElementById('bSkip').addEventListener('click',()=>{if(mode==='intro')T=Math.max(T,47.9)});
 menuEl.addEventListener('click',e=>{if(e.target===menuEl&&mode!=='menu')menuEl.classList.remove('open')});
+// ---------- diário ----------
+const ORD=['','','2ª','3ª','4ª','5ª','6ª','7ª','8ª','9ª','10ª','11ª','12ª','13ª','14ª','15ª','16ª'];
+function events(){
+  const ev=[[0,'Fundação','A içá pousa, arranca as asas e cava a primeira câmara.']];
+  DAY_CAPS.forEach(c=>ev.push([c[0],c[1],c[2]]));
+  chambers.forEach((c,i)=>{if(i>0&&c.type!=='lixo')ev.push([c.born+55,'Nova câmara ('+ORD[i+1]+')','As operárias terminam mais uma câmara para a horta de fungo.'])});
+  ev.push([250,'Tatus por perto','A colônia já é grande o bastante para chamar a atenção de um tatu.']);
+  ev.push([400,'Tamanduá-bandeira','Daqui para frente, um tamanduá-bandeira pode aparecer.']);
+  ev.push([600,'Formiga-de-correição','A colônia agora pode sofrer ataques de formigas-de-correição.']);
+  return ev.sort((a,b)=>a[0]-b[0]);
+}
+function whenOf(d){try{return new Date(FOUNDED+d*HOUR).toLocaleString('pt-BR',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}catch(e){return new Date(FOUNDED+d*HOUR).toString()}}
+function esc(t){return String(t).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
+const dEl=document.getElementById('diario');
+function openDiario(){const now=liveDay(),ev=events(),past=ev.filter(e=>e[0]<=now),nx=ev.find(e=>e[0]>now);
+  document.getElementById('dNext').innerHTML=nx?'<b>Próximo: '+esc(nx[1])+'</b><span class="dWhen">Dia '+Math.floor(nx[0]+1)+' da colônia · '+esc(whenOf(nx[0]))+'</span>':'<b>A colônia segue crescendo.</b>';
+  document.getElementById('dList').innerHTML=past.slice().reverse().map(e=>'<li><b>'+esc(e[1])+'</b> · '+esc(e[2])+'<span class="dWhen">Dia '+Math.floor(e[0]+1)+' da colônia · '+esc(whenOf(e[0]))+'</span></li>').join('');
+  dEl.classList.add('open')}
+document.getElementById('bDiario').addEventListener('click',openDiario);
+document.getElementById('dClose').addEventListener('click',()=>dEl.classList.remove('open'));
+dEl.addEventListener('click',e=>{if(e.target===dEl)dEl.classList.remove('open')});
 window.addEventListener('resize',resize);
 resize();reset();requestAnimationFrame(frame);
 window.__sim={get pred(){return pred},click:id=>document.getElementById(id).__click&&document.getElementById(id).__click(),get mode(){return mode},get day(){return day},get T(){return T},get ants(){return ants},chambers,setMul:m=>userMul=m};
