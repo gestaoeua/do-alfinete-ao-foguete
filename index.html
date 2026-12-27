@@ -76,7 +76,7 @@ const pick=a=>a[Math.floor(Math.random()*a.length)];
 const MES=['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
 
 // ---------- cenário fixo ----------
-let plants=[];
+let plants=[],wearA=[0,0,0,0],wornShown=false;
 const R0=rng(3);
 const clouds=[];for(let i=0;i<16;i++)clouds.push({x:lerp(-1400,1400,R0()),y:lerp(-2500,-320,R0()),s:lerp(.6,1.5,R0())});
 const pebbles=[];for(let i=0;i<300;i++)pebbles.push({x:lerp(-1800,1800,R0()),y:lerp(18,780,R0()),r:lerp(1.5,4.5,R0()),c:R0()<.5?'#7d3a1c':'#b0623a'});
@@ -90,7 +90,8 @@ function resize(){
   cv.width=Math.round(CW*DPR);cv.height=Math.round(CH*DPR);
   VW=clamp(VH*CW/CH,620,1800);S=Math.min(CW/VW,CH/VH);OX=(CW-VW*S)/2;OY=(CH-VH*S)/2;
   const L=Math.min(VW/2-40,640),pr=rng(11);
-  plants=[-0.94,-0.64,0.67,0.95].map(f=>({x:f*L,h:lerp(55,95,pr()),bush:pr()<.35}));
+  plants=[-0.94,-0.64,0.67,0.95].map((f,i)=>({x:f*L,h:lerp(55,95,pr()),bush:pr()<.35,i}));
+  plants.push({x:Math.max(L*.36,140),h:72,bush:true,i:4,born:200});
   const deco=[];for(let x=-1700;x<=1700;x+=lerp(150,260,pr())){if(Math.abs(x)>L+60)deco.push({x,h:lerp(50,100,pr()),bush:pr()<.4,deco:true})}
   plants=plants.concat(deco);
 }
@@ -128,9 +129,9 @@ const liveDay=()=>Math.max(0,(Date.now()-FOUNDED)/HOUR);
 let mode='intro',liveTimer=null;
 let T,day,clock,ants,flyers,wings,simStarted,paused=false,userMul=1,digP,f0rp,sealed,heapH,capI,dayCapI,nextRevoada,revoadas;
 function reset(){
-  T=0;day=0;clock=0;ants=[];flyers=[];wings=null;simStarted=false;digP=0;f0rp=0;sealed=false;heapH=0;capI=0;dayCapI=0;nextRevoada=1100;revoadas=0;
+  wearA=[0,0,0,0];wornShown=false;T=0;day=0;clock=0;ants=[];flyers=[];wings=null;simStarted=false;digP=0;f0rp=0;sealed=false;heapH=0;capI=0;dayCapI=0;nextRevoada=1100;revoadas=0;
   for(let i=0;i<55;i++)flyers.push({x:lerp(-700,700,Math.random()),y:lerp(-2250,-1450,Math.random()),vx:lerp(-40,40,Math.random()),vy:lerp(-20,20,Math.random()),male:Math.random()<.6,ph:Math.random()*6,intro:true});
-  capEl.classList.remove('show');mode='intro';pred=null;nextPredDay=260;predClock=25;seen={};menuEl.classList.remove('open');clearTimeout(liveTimer);setCtrl();
+  capEl.classList.remove('show');mode='intro';pred=null;falling=[];nextPredDay=260;predClock=25;seen={};menuEl.classList.remove('open');clearTimeout(liveTimer);setCtrl();
 }
 
 const tunnelP=i=>{const c=chambers[i];if(i===0)return simStarted?1:digP;return clamp((day-c.born)/15,0,1)};
@@ -146,10 +147,19 @@ function fmt(N){N=Math.round(N);if(N<1000)return String(N);if(N<1e6)return(N/100
 function dps(d){return d<100?2:d<420?6:14}
 function dateOf(d){const dt=new Date(Date.UTC(2025,9,15)+Math.floor(d)*86400000);return{m:dt.getUTCMonth()}}
 function rainy(d){const m=dateOf(d).m;return m>=9||m<=2}
+// chuva forte: as cortadeiras param de cortar e esperam dentro do ninho
+const raining=()=>simStarted&&rainy(day)&&Math.sin(day*1.7)+Math.sin(day*.53+1)>1.15;
+let wasRain=false;
 // dia e noite: no modo ao vivo, cada dia da colônia (1 hora real) tem manhã, tarde e noite
 function tod(){if(mode!=='live'||!simStarted)return null;const h=(day%1)*24,alt=Math.sin(2*Math.PI*(h-6)/24);return{h,alt,light:clamp(alt*2.5+.5,0,1)}}
 function period(h){return h<5?'madrugada':h<12?'manhã':h<18?'tarde':'noite'}
 
+// carreiro: a trilha que as cortadeiras abrem até as plantas, mais marcada com o tempo
+function trailK(){return simStarted&&day>=95?clamp((day-95)/120,0,1):0}
+function trailSpan(){const xs=plants.filter(p=>!p.deco).map(p=>p.x);return xs.length?[Math.min(...xs),Math.max(...xs)]:[0,0]}
+// plantas novas: uma muda brota perto do carreiro e cresce aos poucos; quando fica grande, vira mais uma fonte de folhas
+function plantG(p){return p.born==null?1:simStarted?clamp((day-p.born)/60,0,1):0}
+const pH=p=>p.h*(p.born==null?1:.2+.8*plantG(p));
 function moundGeom(){if(!simStarted||day<85)return null;const u=clamp((day-85)/700,0,1);return{H:4+34*Math.pow(u,.7),W:30+80*u}}
 function moundH(x){let h=0;if(heapH>0){const d=(x-18)/13;if(Math.abs(d)<1)h=heapH*(1-d*d)}const g=moundGeom();if(g){const d=x/g.W;if(Math.abs(d)<1)h=Math.max(h,g.H*.5*(1+Math.cos(Math.PI*d)))}return h}
 const surfY=x=>-moundH(x);
@@ -181,16 +191,21 @@ function planAnt(a){
   const moveTo=i=>{if(cur!==i){go(route(cur,i));cur=i;doo(()=>{a.loc=i})}};
   const rs=rooms();
   const forage=()=>{
-    const pl=pick(plants.filter(p=>!p.deco));if(!pl)return;
+    const pl=pick(plants.filter(p=>!p.deco&&plantG(p)>=.5));if(!pl)return;
     moveTo(-1);const e=entrance();
+    const gl=falling.find(f=>f.ground&&!f.claimed&&Math.abs(f.x-pl.x)<70);
+    if(gl&&Math.random()<.6){gl.claimed=true;go(surfPts(e.x,gl.x,off));wait(.5+Math.random());doo(()=>{const k=falling.indexOf(gl);if(k>=0)falling.splice(k,1);takeLeaf(a)});go(surfPts(gl.x,e.x,off).concat([entrance()]),.85)}
+    else{
     go(surfPts(e.x,pl.x-4,off));
-    const climb=[{x:pl.x-2,y:-pl.h*.35},{x:pl.x,y:-pl.h*.6}];
-    go(climb,.7);wait(.8+Math.random()*1.5);doo(()=>{a.carry='folha'});
-    go([{x:pl.x-2,y:-pl.h*.35},{x:pl.x-4,y:surfY(pl.x-4)-off}],.7);
+    const climb=[{x:pl.x-2,y:-pH(pl)*.35},{x:pl.x,y:-pH(pl)*.6}];
+    go(climb,.7);wait(.8+Math.random()*1.5);doo(()=>{takeLeaf(a);wearA[pl.i]=Math.min(.6,(wearA[pl.i]||0)+.012);if(day>=110&&Math.random()<.4)dropLeaf(pl)});
+    go([{x:pl.x-2,y:-pH(pl)*.35},{x:pl.x-4,y:surfY(pl.x-4)-off}],.7);
     go(surfPts(pl.x-4,e.x,off).concat([entrance()]),.85);
+    }
     moveTo(pick(rs));doo(()=>{a.carry=null});go(wanderPts(cur,1),.6);
   };
   const R=role(a);
+  if(raining()&&(R==='cort'||R==='esc'||R==='sold')){if(cur===-1)go(surfPts(a.x,entrance().x,off).concat([entrance()]),1.3);let t=cur;if(t<0||!usable(t)||chambers[t].type==='lixo')t=pick(rs);moveTo(t);doo(()=>{a.carry=null});go(wanderPts(t,2),.5);wait(1+Math.random()*2);return}
   if(R==='jard'){let t=cur;if(t<0||!usable(t)||chambers[t].type==='lixo'||Math.random()<.2)t=pick(rs);moveTo(t);go(wanderPts(t,2+Math.floor(Math.random()*3)),.55);wait(.4+Math.random()*2);return}
   if(R==='sold'){if(Math.random()<.5){moveTo(-1);const g=moundGeom(),w=g?g.W:30,e=entrance(),x=lerp(-w,w,Math.random());go(surfPts(e.x,x,off));wait(1+Math.random()*2);go(surfPts(x,e.x,off));moveTo(pick(rs))}else{moveTo(pick(rs));go(wanderPts(cur,2),.5);wait(1+Math.random()*2)}return}
   if(R==='esc'){
@@ -204,6 +219,8 @@ function planAnt(a){
   forage();
   if(!P.length){wait(1)}
 }
+// caroneiras: operárias pequeninas que vão em cima da folha, vigiando contra a mosquinha que ataca as cortadeiras
+function takeLeaf(a){a.carry='folha';a.rider=day>=180&&Math.random()<.3?{leg:Math.random()*6}:null}
 function angTo(a,b,u){let d=b-a;while(d>Math.PI)d-=2*Math.PI;while(d<-Math.PI)d+=2*Math.PI;return a+d*u}
 function stepAnt(a,dt){
   if(!a.plan.length)planAnt(a);
@@ -216,6 +233,12 @@ function stepAnt(a,dt){
   else{s.f();a.plan.shift()}
 }
 
+
+// ---------- folhas que caem: umas cortam lá em cima e soltam, outras pegam no chão ----------
+let falling=[];
+function dropLeaf(pl){if(falling.length>40)return;const ph=pH(pl);falling.push({x:pl.x+lerp(-ph*.3,ph*.3,Math.random()),y:-ph*lerp(.8,.95,Math.random()),ph:Math.random()*6,a:Math.random()*6,t:0,ground:false})}
+function updLeaves(dt){for(const f of falling){f.t+=dt;if(!f.ground){f.y+=20*dt;f.x+=Math.sin(clock*2.5+f.ph)*16*dt;f.a+=Math.cos(clock*2.5+f.ph)*2*dt;const g=surfY(f.x)-1.5;if(f.y>=g){f.y=g;f.ground=true;f.t=0}}}falling=falling.filter(f=>!f.ground||f.t<(f.claimed?60:30))}
+function drawLeaves(){for(const f of falling){ctx.save();ctx.translate(f.x,f.y);ctx.rotate(f.ground?.2:f.a);ctx.fillStyle='#5cb83c';ctx.strokeStyle='#2f7a1f';ctx.lineWidth=.8;ctx.beginPath();ctx.moveTo(-4,1.5);ctx.lineTo(0,-3);ctx.lineTo(4,1.5);ctx.closePath();ctx.fill();ctx.stroke();ctx.restore()}}
 
 // ---------- predadores ----------
 let pred=null,nextPredDay=260,predClock=25,seen={},viewXL=-400,viewXR=400;
@@ -287,8 +310,13 @@ const DAY_CAPS=[
  [36,'Pupas','As larvas viram pupas. É nessa fase, paradinha como uma estátua branca, que o corpo de formiga se forma.'],
  [55,'Nascem as operárias!','Quase dois meses depois da revoada, nascem as primeiras operárias. São pequenas, todas fêmeas e filhas da rainha. Elas passam a cuidar do fungo e das irmãs.'],
  [85,'A porta se abre','As operárias abrem a entrada do formigueiro e saem pela primeira vez para a luz.'],
+ [130,'O carreiro','De tanto ir e voltar, as cortadeiras limpam o capim e abrem uma trilha lisa até as plantas: o carreiro. Elas também deixam um cheiro no chão que mostra o caminho para as irmãs.'],
  [95,'Cortadeiras','Começa o trabalho que dá nome à saúva: cortar folhas. Mas elas não comem as folhas. As folhas adubam o fungo, e o fungo alimenta a colônia. A saúva é uma agricultora.'],
+ [110,'Folhas que caem','Algumas cortadeiras cortam a folha lá em cima e deixam o pedaço cair. Outras irmãs pegam no chão e levam para o ninho. Assim o trabalho fica dividido.'],
  [150,'Novas câmaras','A colônia cresce e precisa de espaço. As operárias cavam novas câmaras e levam a terra para fora, formando o monte de terra solta em cima do formigueiro.'],
+ [180,'Caroneiras','Repare em algumas folhas: vai uma formiguinha bem pequena em cima, de carona. Ela vigia a folha contra uma mosquinha que ataca as cortadeiras no caminho e limpa a folha antes de chegar no ninho.'],
+ [200,'Uma muda nova','Perto do carreiro, brotou uma muda do cerrado. Ela vai crescer aos poucos, e quando estiver maior as cortadeiras ganham mais uma fonte de folhas.'],
+ [230,'Mais uma fonte de folhas','A muda cresceu. Agora as cortadeiras também cortam folhas nela, e a colônia tem mais comida para o fungo.'],
  [210,'Agora ela só põe ovos','A rainha não cuida mais da horta. Daqui para frente, ela só põe ovos. Uma rainha de saúva pode viver mais de 10 anos e pôr milhões de ovos.'],
  [280,'Cada tamanho, uma função','As menores operárias cuidam do fungo e das crias. As médias cortam e carregam folhas. Ninguém manda: cada uma reage ao que encontra pelo caminho.'],
  [365,'Um ano','A colônia já tem alguns milhares de operárias.'],
@@ -297,7 +325,7 @@ const DAY_CAPS=[
  [1100,'Três anos: a nova revoada','A colônia está adulta e, nesta época de chuva, produz suas próprias içás e bitus. Eles saem voando, e o ciclo recomeça em outro lugar do cerrado.'],
  [1500,'Daqui para frente','A colônia segue crescendo enquanto a rainha viver. Quando ela morre, o formigueiro inteiro acaba, porque só ela põe os ovos.']
 ];
-if(LIXO>0){DAY_CAPS.push([chambers[LIXO].born+60,'A lixeira','Uma câmara mais funda vira lixeira. O fungo velho e o lixo ficam longe da horta, para não trazer doença.']);DAY_CAPS.sort((a,b)=>a[0]-b[0])}
+if(LIXO>0){DAY_CAPS.push([chambers[LIXO].born+60,'A lixeira','Uma câmara mais funda vira lixeira. O fungo velho e o lixo ficam longe da horta, para não trazer doença.']);}DAY_CAPS.sort((a,b)=>a[0]-b[0]);
 const NEXT=DAY_CAPS.map(c=>[c[0],c[1]]).concat([[250,'Pode chegar o tatu'],[400,'Pode chegar o tamanduá'],[600,'Pode vir a correição']]).sort((a,b)=>a[0]-b[0]);
 function nextEvent(d){const e=NEXT.find(n=>n[0]>d);if(!e)return'';const at=FOUNDED+e[0]*HOUR,ms=at-Date.now();let w;
   if(ms<HOUR)w='em '+Math.max(1,Math.ceil(ms/60000))+' min';
@@ -326,7 +354,11 @@ function update(dt,adt){
     while(!pred&&dayCapI<DAY_CAPS.length&&day>=DAY_CAPS[dayCapI][0]){if(dayCapI===DAY_CAPS.length-1||day<DAY_CAPS[dayCapI+1][0])showCap(DAY_CAPS[dayCapI][1],DAY_CAPS[dayCapI][2]);dayCapI++}
     sealed=day<85;
     const V=visible(pop(day));let guard=0;while(ants.length<V&&guard++<20)spawnAnt();
+    const rn=raining();if(rn&&!wasRain){for(const a of ants)if(a.loc===-1&&a.y<=2)a.plan=[];if(mode==='live'&&!pred)showCap('Chuva','Começou a chover. As cortadeiras param de cortar e voltam correndo para dentro, com folha e tudo. Quando a chuva passar, elas saem de novo.')}wasRain=rn;
     for(const a of ants)stepAnt(a,adt);
+    updLeaves(adt);
+    {const rg=(rainy(day)?.0009:.00025)*adt;let mx=0;for(let i=0;i<wearA.length;i++){wearA[i]=Math.max(0,wearA[i]-rg);mx=Math.max(mx,wearA[i])}
+     if(mode==='live'&&!wornShown&&!pred&&mx>.35){wornShown=true;showCap('Plantas peladas','As cortadeiras cortam tanto que alguns galhos ficam sem folha. Com a chuva, a planta brota de novo e elas voltam a cortar.')}}
     if(mode==='story'||mode==='live'){if(pred)updPred(adt);else if(mode==='story'){if(day>=nextPredDay&&!startPred())nextPredDay=day+30}else{predClock-=adt;if(predClock<=0){predClock=lerp(110,200,Math.random());startPred()}}}
     if(day>=nextRevoada){revoadas++;nextRevoada+=365;const e=entrance();for(let i=0;i<45;i++)flyers.push({x:e.x+lerp(-6,6,Math.random()),y:e.y-2,vx:lerp(-50,50,Math.random()),vy:lerp(-70,-25,Math.random()),male:Math.random()<.6,ph:Math.random()*6,delay:Math.random()*4});
       if(revoadas>1)showCap('Mais uma revoada','Ano '+(Math.floor(day/365)+1)+': mais içás e bitus saem para fundar novas colônias.')}
@@ -357,13 +389,16 @@ function drawAnt(x,y,ang,L,col,leg,o){
   ctx.restore();
 }
 function drawCarry(a){if(!a.carry)return;const hx=a.x+Math.cos(a.ang)*a.size*.35,hy=a.y+Math.sin(a.ang)*a.size*.35,L=a.size;
-  if(a.carry==='folha'){ctx.fillStyle='#5cb83c';ctx.strokeStyle='#2f7a1f';ctx.lineWidth=.8;ctx.beginPath();ctx.moveTo(hx,hy);ctx.lineTo(hx-L*.7,hy-L*1.15);ctx.lineTo(hx+L*.55,hy-L*1.05);ctx.closePath();ctx.fill();ctx.stroke()}
+  if(a.carry==='folha'){ctx.fillStyle='#5cb83c';ctx.strokeStyle='#2f7a1f';ctx.lineWidth=.8;ctx.beginPath();ctx.moveTo(hx,hy);ctx.lineTo(hx-L*.7,hy-L*1.15);ctx.lineTo(hx+L*.55,hy-L*1.05);ctx.closePath();ctx.fill();ctx.stroke();
+    if(a.rider){a.rider.leg+=.05;drawAnt(hx-L*.05,hy-L*.85,Math.sin(clock*1.5+a.rider.leg)*.5,4.2,'#b5532a',a.rider.leg,{})}}
   else{ctx.fillStyle=a.carry==='terra'?'#c06a3c':'#6d6253';ell(hx,hy,L*.22,L*.2)}}
 function drawTree(p,green){
-  const x=p.x,h=p.h;ctx.strokeStyle='#5b3a22';ctx.lineCap='round';
+  if(plantG(p)<=0)return;const x=p.x,h=pH(p),k=p.deco?1:1-.6*(wearA[p.i]||0);ctx.strokeStyle='#5b3a22';ctx.lineCap='round';
   if(!p.bush){ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(x,0);ctx.bezierCurveTo(x-12,-h*.3,x+14,-h*.55,x+2,-h*.8);ctx.stroke();ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x+3,-h*.55);ctx.quadraticCurveTo(x+18,-h*.7,x+24,-h*.85);ctx.moveTo(x-1,-h*.6);ctx.quadraticCurveTo(x-16,-h*.7,x-22,-h*.82);ctx.stroke();
-    ctx.fillStyle=green;ell(x,-h*.92,h*.34,h*.17);ell(x-h*.26,-h*.84,h*.2,h*.13);ell(x+h*.27,-h*.86,h*.2,h*.13);ctx.fillStyle='rgba(255,255,255,.12)';ell(x-h*.06,-h*.98,h*.18,h*.07)}
-  else{ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,-h*.5);ctx.stroke();ctx.fillStyle=green;ell(x,-h*.55,h*.32,h*.2);ell(x-h*.2,-h*.38,h*.2,h*.14);ell(x+h*.22,-h*.4,h*.2,h*.14)}
+    ctx.fillStyle=green;ell(x,-h*.92,h*.34*k,h*.17*k);ell(x-h*.26,-h*.84,h*.2*k,h*.13*k);ell(x+h*.27,-h*.86,h*.2*k,h*.13*k);ctx.fillStyle='rgba(255,255,255,.12)';ell(x-h*.06,-h*.98,h*.18*k,h*.07*k);
+    if(k<.92){ctx.strokeStyle='#5b3a22';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(x-h*.2,-h*.85);ctx.lineTo(x-h*.36,-h*1.02);ctx.moveTo(x+h*.22,-h*.86);ctx.lineTo(x+h*.38,-h*1.0);ctx.moveTo(x,-h*.95);ctx.lineTo(x+h*.04,-h*1.12);ctx.stroke()}}
+  else{ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,-h*.5);ctx.stroke();ctx.fillStyle=green;ell(x,-h*.55,h*.32*k,h*.2*k);ell(x-h*.2,-h*.38,h*.2*k,h*.14*k);ell(x+h*.22,-h*.4,h*.2*k,h*.14*k);
+    if(k<.92){ctx.strokeStyle='#5b3a22';ctx.lineWidth=1.3;ctx.beginPath();ctx.moveTo(x-h*.15,-h*.5);ctx.lineTo(x-h*.34,-h*.66);ctx.moveTo(x+h*.15,-h*.5);ctx.lineTo(x+h*.34,-h*.64);ctx.moveTo(x,-h*.6);ctx.lineTo(x,-h*.8);ctx.stroke()}}
 }
 function brood(c,nE,nL,nP,seed){const r=rng(seed);
   ctx.fillStyle='#fffdf3';for(let i=0;i<nE;i++){ell(c.x+10+lerp(-6,6,r()),c.y+lerp(0,8,r()),1.7,1.2,r()*3)}
@@ -377,7 +412,7 @@ function draw(){
   ctx.setTransform(DPR*S,0,0,DPR*S,DPR*(OX+VW/2*S),DPR*(OY-camY*S));
   const xL=-OX/S-VW/2,xR=(CW-OX)/S-VW/2;viewXL=xL;viewXR=xR;const yT=camY-OY/S,yB=camY+(CH-OY)/S;
   const wet=simStarted?rainy(day):true,green=wet?'#4f8a2e':'#8c8a3c',grassC=wet?'#6fa83a':'#c9a94a';
-  const td=tod();
+  const td=tod(),tk=trailK(),tr=trailSpan();
   // céu
   if(yT<0){const g=ctx.createLinearGradient(0,-2500,0,0);g.addColorStop(0,'#4f8fcf');g.addColorStop(1,wet?'#cfe8f3':'#e6dcc0');ctx.fillStyle=g;ctx.fillRect(xL,yT,xR-xL,-yT+1);
     if(td&&td.alt>-.1){const u=(td.h-6)/12,sx=lerp(xR-90,xL+90,u),sy=-30-Math.max(0,td.alt)*(-yT-110);ctx.fillStyle='rgba(255,220,120,.35)';ell(sx,sy,34,34);ctx.fillStyle='#ffd65a';ell(sx,sy,20,20)}
@@ -389,7 +424,8 @@ function draw(){
   // solo
   if(yB>0){const g=ctx.createLinearGradient(0,0,0,800);g.addColorStop(0,'#5a2f19');g.addColorStop(.03,'#7a3b1e');g.addColorStop(.12,'#9c4a24');g.addColorStop(.5,'#a3502a');g.addColorStop(1,'#8a4021');ctx.fillStyle=g;ctx.fillRect(xL,0,xR-xL,yB+1);
     for(const p of pebbles){if(p.x>xL&&p.x<xR&&p.y<yB){ctx.fillStyle=p.c;ell(p.x,p.y,p.r,p.r*.7)}}
-    ctx.strokeStyle='rgba(60,32,16,.45)';ctx.lineWidth=1.4;for(const p of plants){if(p.x<xL-50||p.x>xR+50)continue;for(let k=-1;k<=1;k++){ctx.beginPath();ctx.moveTo(p.x+k*3,2);ctx.quadraticCurveTo(p.x+k*28,p.h*.6,p.x+k*18+5,p.h*1.3);ctx.stroke()}}
+    if(tk>0){ctx.fillStyle='rgba(214,150,98,'+(.75*tk).toFixed(3)+')';ctx.fillRect(tr[0],-.5,tr[1]-tr[0],3.5*tk+1)}
+    ctx.strokeStyle='rgba(60,32,16,.45)';ctx.lineWidth=1.4;for(const p of plants){if(p.x<xL-50||p.x>xR+50||plantG(p)<=0)continue;for(let k=-1;k<=1;k++){ctx.beginPath();ctx.moveTo(p.x+k*3,2);ctx.quadraticCurveTo(p.x+k*28,pH(p)*.6,p.x+k*18+5,pH(p)*1.3);ctx.stroke()}}
     // túneis e câmaras
     ctx.lineCap='round';ctx.lineJoin='round';
     chambers.forEach((c,i)=>{const tp=tunnelP(i);if(tp<=0)return;const n=Math.max(1,Math.round(tp*16));ctx.strokeStyle='#2a170c';ctx.lineWidth=9;ctx.beginPath();ctx.moveTo(c.tunnel[0].x,c.tunnel[0].y);for(let k=1;k<=n;k++)ctx.lineTo(c.tunnel[k].x,c.tunnel[k].y);ctx.stroke()});
@@ -405,12 +441,13 @@ function draw(){
     ctx.fillStyle='#cf7a4a';const r=rng(9);for(let i=0;i<70;i++){const x=lerp(-120,120,r()),h=moundH(x);if(h>2)ell(x,-h*r(),1.6,1.2)}
     if(g){ctx.strokeStyle='#2a170c';ctx.lineWidth=9;ctx.beginPath();ctx.moveTo(0,1);ctx.lineTo(0,-moundH(0)+2);ctx.stroke();ctx.fillStyle='#1d0f07';ell(0,-moundH(0),6,2.5)}}
   // capim
-  ctx.strokeStyle=grassC;ctx.lineWidth=1.6;ctx.lineCap='round';ctx.beginPath();for(const s of grass){if(s.x<xL||s.x>xR||moundH(s.x)>1)continue;ctx.moveTo(s.x,0);ctx.lineTo(s.x+s.l*6,-s.h);ctx.moveTo(s.x+2,0);ctx.lineTo(s.x+3+s.l*3,-s.h*.7)}ctx.stroke();
+  ctx.strokeStyle=grassC;ctx.lineWidth=1.6;ctx.lineCap='round';ctx.beginPath();for(const s of grass){if(s.x<xL||s.x>xR||moundH(s.x)>1)continue;if(tk>0&&s.x>tr[0]-4&&s.x<tr[1]+4&&(s.h*7.31)%1<tk*.85)continue;ctx.moveTo(s.x,0);ctx.lineTo(s.x+s.l*6,-s.h);ctx.moveTo(s.x+2,0);ctx.lineTo(s.x+3+s.l*3,-s.h*.7)}ctx.stroke();
   for(const p of plants){if(p.x>xL-60&&p.x<xR+60)drawTree(p,green)}
   // chuva
-  if(simStarted&&wet&&Math.sin(day*1.7)+Math.sin(day*.53+1)>1.15){ctx.strokeStyle='rgba(210,230,255,.55)';ctx.lineWidth=1.2;ctx.beginPath();for(const d of drops){const x=xL+((d.x+clock*.05)%1)*(xR-xL),y=yT+((d.y+clock*d.s*1.2)%1)*(-yT);if(y<-3){ctx.moveTo(x,y);ctx.lineTo(x-3,y+12)}}ctx.stroke()}
+  if(raining()){ctx.strokeStyle='rgba(210,230,255,.55)';ctx.lineWidth=1.2;ctx.beginPath();for(const d of drops){const x=xL+((d.x+clock*.05)%1)*(xR-xL),y=yT+((d.y+clock*d.s*1.2)%1)*(-yT);if(y<-3){ctx.moveTo(x,y);ctx.lineTo(x-3,y+12)}}ctx.stroke()}
   // asas caídas
   if(wings){for(const w of wings){ctx.save();ctx.translate(w.x,w.y);ctx.rotate(w.a);ctx.fillStyle='rgba(230,238,255,.75)';ctx.strokeStyle='rgba(90,100,130,.6)';ctx.lineWidth=.8;ctx.beginPath();ctx.ellipse(0,0,13,3.5,0,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.restore()}}
+  drawLeaves();
   // formigas
   for(const a of ants){drawAnt(a.x,a.y,a.ang,a.size,a.soldier?'#6e2a12':'#a4471f',a.leg,{big:a.soldier});drawCarry(a)}
   drawPred();
@@ -427,7 +464,7 @@ function draw(){
   for(const f of flyers){if(f.delay>0)continue;drawAnt(f.x,f.y,Math.atan2(f.vy,f.vx)*.3+(f.vx<0?Math.PI:0),f.male?13:20,f.male?'#3b2418':'#8a3b1b',0,{wings:true,flap:Math.abs(Math.sin(f.ph)),still:true})}
   // HUD
   if(!simStarted){hudL.textContent=T<34?'Revoada · outubro':'A fundação · outubro';hudR.textContent='Uma rainha sozinha'}
-  else{const y=Math.floor(day/365)+1,m=MES[dateOf(day).m];hudL.textContent=(mode==='live'?'● Ao vivo · ':'')+'Ano '+y+' · dia '+Math.floor(day+1)+' · '+m+' · '+(rainy(day)?'chuvas':'seca')+(td?' · '+period(td.h):'');const N=pop(day);let nc=0,nf=0;chambers.forEach((c,i)=>{if(roomP(i)>0)nc++;if(c.type!=='lixo'&&fill(i)>0)nf++});hudR.textContent=(N<1?'Operárias: ainda nenhuma':'Operárias ≈ '+fmt(N))+' · câmaras: '+nc+' · hortas de fungo: '+nf}
+  else{const y=Math.floor(day/365)+1,m=MES[dateOf(day).m];hudL.textContent=(mode==='live'?'● Ao vivo · ':'')+'Ano '+y+' · dia '+Math.floor(day+1)+' · '+m+' · '+(rainy(day)?'chuvas':'seca')+(raining()?' · chovendo':'')+(td?' · '+period(td.h):'');const N=pop(day);let nc=0,nf=0;chambers.forEach((c,i)=>{if(roomP(i)>0)nc++;if(c.type!=='lixo'&&fill(i)>0)nf++});hudR.textContent=(N<1?'Operárias: ainda nenhuma':'Operárias ≈ '+fmt(N))+' · câmaras: '+nc+' · hortas de fungo: '+nf}
   const nx=simStarted&&mode==='live'?nextEvent(day):'';if(hudN.textContent!==nx)hudN.textContent=nx;hudN.style.display=nx?'':'none';
 }
 
@@ -442,7 +479,7 @@ const menuEl=document.getElementById('menu');
 function fmtAge(d){d=Math.floor(d);if(d<1)return'menos de um dia';if(d<365)return d+(d===1?' dia':' dias');const y=Math.floor(d/365),r=d%365;return y+(y===1?' ano':' anos')+(r?' e '+r+(r===1?' dia':' dias'):'')}
 function setCtrl(){const show=(id,on)=>{document.getElementById(id).style.display=on?'':'none'};show('bSkip',mode==='intro');show('bMenu',mode!=='intro');show('bDiary',mode==='live');document.querySelectorAll('#ctrl .sp').forEach(b=>b.style.display=mode==='story'?'':'none')}
 function openMenu(){if(mode==='intro'||mode==='menu')mode='menu';document.getElementById('mText').textContent='Esta colônia de verdade foi fundada em 18 de dezembro de 2026 e cresce sozinha, mesmo com a página fechada: cada hora aqui fora é um dia para ela. Hoje ela tem '+fmtAge(liveDay())+'.'+(nextEvent(liveDay())?' '+nextEvent(liveDay())+'.':'');menuEl.classList.add('open');setCtrl()}
-function newSim(d){pred=null;nextPredDay=Math.max(260,d+20);predClock=25;day=d;ants=[];flyers=[];wings=null;simStarted=true;T=48;sealed=d<85;heapH=6;dayCapI=0;nextRevoada=1100;while(nextRevoada<=d)nextRevoada+=365;clearTimeout(liveTimer)}
+function newSim(d){wearA=[0,0,0,0].map(()=>d>=95?.15:0);wornShown=false;pred=null;falling=[];nextPredDay=Math.max(260,d+20);predClock=25;day=d;ants=[];flyers=[];wings=null;simStarted=true;T=48;sealed=d<85;heapH=6;dayCapI=0;nextRevoada=1100;while(nextRevoada<=d)nextRevoada+=365;wasRain=raining();clearTimeout(liveTimer)}
 document.getElementById('mLive').addEventListener('click',()=>{menuEl.classList.remove('open');const d=liveDay();newSim(d);mode='live';paused=false;setCtrl();
   let idx=-1;DAY_CAPS.forEach((c,i)=>{if(c[0]<=d)idx=i});dayCapI=idx+1;
   showCap('Colônia ao vivo','Ela tem '+fmtAge(d)+'. Cada hora aqui fora é um dia inteiro para ela, com manhã, tarde e noite. Volte mais tarde para ver como cresceu.');
